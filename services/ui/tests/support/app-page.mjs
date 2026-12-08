@@ -122,10 +122,15 @@ export function installLayout(window, { width = 1200, height = 700 } = {}) {
 // it: the Bootstrap modal, image decoding, canvas, the PDF library and file
 // downloads.
 export function installBrowser(window, record, options) {
+  const modals = new Map();
   window.bootstrap = {
     Modal: class {
       constructor(element) {
         this.element = element;
+        modals.set(element, this);
+      }
+      static getOrCreateInstance(element) {
+        return modals.get(element) || new this(element);
       }
       show() {
         this.element.classList.add("show");
@@ -212,6 +217,7 @@ export function installBrowser(window, record, options) {
     const canvas = this;
     return {
       fillRect() {},
+      scale() {},
       drawImage() {
         record.canvases.push({
           width: canvas.width,
@@ -273,6 +279,7 @@ export function installBrowser(window, record, options) {
 //             requests;
 //             return nothing to fall through to the defaults
 //   d3        false leaves the chart library out
+//   libraries further vendored libraries (file URLs) to run first
 //   setup     runs on the window before any script
 export async function appPage(t, htmlName, scripts, options = {}) {
   const record = {
@@ -290,7 +297,10 @@ export async function appPage(t, htmlName, scripts, options = {}) {
       options.address ||
       `https://midena.example/${htmlName}${options.query || ""}${options.hash || ""}`,
     withApp: true,
-    libraries: options.d3 === false ? [] : [D3],
+    libraries: [
+      ...(options.d3 === false ? [] : [D3]),
+      ...(options.libraries || []),
+    ],
     setup(window) {
       installLayout(window, options.size);
       installBrowser(window, record, options);

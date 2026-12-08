@@ -17,50 +17,52 @@
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
       <div>
         <h1 class="h3 mb-1">Diagrams</h1>
-        <p class="text-secondary mb-0">Search, organise and open BPMN, web sequence, and flowchart diagrams stored in MIDENA.</p>
+        <p class="text-body-secondary mb-0">Search, organise and open BPMN, web sequence, flowchart and canvas diagrams stored in MIDENA.</p>
       </div>
       <button class="btn btn-primary" id="newDiagramBtn"><i class="bi bi-plus-lg me-1"></i>New diagram</button>
     </div>
 
-    <div class="card mb-3">
-      <div class="card-header d-flex justify-content-between align-items-center gap-2">
-        <div>
-          <span class="fw-semibold">Search filters</span>
-          <div class="small text-secondary">Filter by text, type, visibility and tags, within the folder chosen beside the list.</div>
-        </div>
-        <button class="btn btn-sm btn-outline-secondary" type="button" id="searchFiltersToggle" data-bs-toggle="collapse" data-bs-target="#searchFiltersBody" aria-expanded="false" aria-controls="searchFiltersBody">
-          <i class="bi bi-chevron-down me-1"></i><span>Expand</span>
-        </button>
+    <form id="searchForm" class="diagram-toolbar d-flex flex-wrap align-items-center gap-2 mb-2" role="search" aria-label="Search diagrams">
+      <div class="input-group diagram-search">
+        <span class="input-group-text" aria-hidden="true"><i class="bi bi-search"></i></span>
+        <label for="q" class="visually-hidden">Search diagrams</label>
+        <input id="q" type="search" class="form-control" placeholder="Search by name, description or tag" maxlength="200" autocomplete="off">
+        <button class="btn btn-outline-primary" type="submit">Search</button>
       </div>
-      <div id="searchFiltersBody" class="collapse">
-        <div class="card-body">
-          <form id="searchForm" class="row g-2 align-items-end">
-            <div class="col-md-6">
-              <label for="q" class="form-label">Search</label>
-              <input id="q" class="form-control" placeholder="Name, description or tag">
-            </div>
-            <div class="col-md-2">
-              <label for="typeFilter" class="form-label">Type</label>
-              <select id="typeFilter" class="form-select"><option value="">All</option><option value="bpmn">BPMN</option><option value="sequence">Web sequence</option><option value="flowchart">Flowchart</option></select>
-            </div>
-            <div class="col-md-2">
-              <label for="visibilityFilter" class="form-label">Visibility</label>
-              <select id="visibilityFilter" class="form-select"><option value="">All</option><option value="private">Private to me</option><option value="internal">Private internal</option><option value="public">Public</option></select>
-            </div>
-            <div class="col-md-1 d-grid">
-              <button class="btn btn-outline-primary" type="submit" title="Search"><i class="bi bi-search" aria-hidden="true"></i><span class="visually-hidden">Search</span></button>
-            </div>
-          </form>
-          <div class="mt-3">
-            <div class="small text-secondary mb-1">Tags</div>
-            <div id="selectedTags" class="d-flex flex-wrap gap-1 mb-2"></div>
-            <div id="tagCloud" class="tag-cloud"></div>
+      <button class="btn btn-outline-secondary" type="button" id="searchFiltersToggle" data-bs-toggle="collapse" data-bs-target="#searchFiltersBody" aria-expanded="false" aria-controls="searchFiltersBody">
+        <i class="bi bi-funnel me-1" aria-hidden="true"></i><span>Filters</span><span class="badge text-bg-primary ms-1" id="filterCount" hidden></span>
+      </button>
+      <div class="btn-group ms-auto" role="group" aria-label="Show diagrams as">
+        <button class="btn btn-outline-secondary" type="button" id="viewListBtn" data-list-view="list" aria-pressed="true" title="List"><i class="bi bi-list-ul" aria-hidden="true"></i><span class="visually-hidden">List</span></button>
+        <button class="btn btn-outline-secondary" type="button" id="viewGridBtn" data-list-view="grid" aria-pressed="false" title="Grid"><i class="bi bi-grid-3x2-gap" aria-hidden="true"></i><span class="visually-hidden">Grid</span></button>
+      </div>
+    </form>
+    <div id="searchFiltersBody" class="collapse">
+      <div class="card card-body mb-2">
+        <div class="row g-2 align-items-end">
+          <div class="col-md-4">
+            <label for="typeFilter" class="form-label">Type</label>
+            <select id="typeFilter" class="form-select"><option value="">All</option><option value="bpmn">BPMN</option><option value="sequence">Web sequence</option><option value="flowchart">Flowchart</option><option value="canvas">Canvas</option></select>
           </div>
+          <div class="col-md-4">
+            <label for="visibilityFilter" class="form-label">Visibility</label>
+            <select id="visibilityFilter" class="form-select"><option value="">All</option><option value="private">Only me and people I share with</option><option value="internal">Shared internally</option><option value="public">Public link and embed</option></select>
+          </div>
+        </div>
+        <div class="mt-3">
+          <div class="small text-body-secondary mb-1">Tags</div>
+          <div id="selectedTags" class="d-flex flex-wrap gap-1 mb-2"></div>
+          <div id="tagCloud" class="tag-cloud"></div>
         </div>
       </div>
     </div>
 
-    <div class="row g-3">
+    <section id="recentSection" class="mt-3" aria-labelledby="recentHeading" hidden>
+      <h2 class="h6 text-body-secondary mb-2" id="recentHeading">Recently opened</h2>
+      <div id="recentList" class="recent-strip"></div>
+    </section>
+
+    <div class="row g-3 mt-0">
       <!-- The folders beside the list, as in KEEN's policies and processes. -->
       <aside aria-labelledby="folderHeading" class="col-12 col-xl-3" id="folderColumn">
         <div class="card mosp-folder-panel">
@@ -81,64 +83,99 @@
         <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
           <button class="btn btn-sm btn-outline-secondary" id="showFolders" type="button" aria-controls="folderColumn" hidden><i class="bi bi-chevron-double-right me-1" aria-hidden="true"></i>Folders</button>
           <nav aria-label="Folder path" id="folderPath"></nav>
-          <p class="small text-secondary mb-0 w-100 text-break" id="folderAbout" hidden></p>
+          <p class="small text-body-secondary mb-0 w-100 text-break" id="folderAbout" hidden></p>
         </div>
-        <div class="table-responsive card">
+        <div id="diagramEmpty" class="card card-body diagram-empty" aria-live="polite" hidden></div>
+        <div class="table-responsive card" id="diagramTable">
           <table class="table table-hover align-middle mb-0" data-sortable>
             <thead><tr><th>Name</th><th>Folder</th><th>Type</th><th>Version</th><th>Visibility</th><th>Lock</th><th>Updated</th><th class="text-end" data-nosort>Actions</th></tr></thead>
-            <tbody id="diagramRows"><tr><td colspan="8" class="text-secondary p-4">Loading…</td></tr></tbody>
+            <tbody id="diagramRows"><tr><td colspan="8" class="text-body-secondary p-4">Loading…</td></tr></tbody>
           </table>
-          <div class="card-footer d-flex justify-content-between align-items-center"><span id="pagerInfo" class="text-secondary small"></span><div class="btn-group"><button id="prevPage" class="btn btn-outline-secondary btn-sm">Previous</button><button id="nextPage" class="btn btn-outline-secondary btn-sm">Next</button></div></div>
         </div>
+        <ul id="diagramGrid" class="diagram-grid list-unstyled mb-0" aria-label="Diagrams" hidden></ul>
+        <div class="d-flex justify-content-between align-items-center mt-2" id="diagramPager"><span id="pagerInfo" class="text-body-secondary small"></span><div class="btn-group"><button id="prevPage" class="btn btn-outline-secondary btn-sm" type="button">Previous</button><button id="nextPage" class="btn btn-outline-secondary btn-sm" type="button">Next</button></div></div>
       </div>
     </div>
   </main>
 
-  <div class="modal fade" id="diagramModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-lg">
+  <div class="modal fade" id="diagramModal" tabindex="-1" aria-labelledby="diagramModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
       <form class="modal-content" id="diagramForm">
-        <div class="modal-header"><h2 class="modal-title h5">New diagram</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+        <div class="modal-header"><h2 class="modal-title h5" id="diagramModalTitle">New diagram</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
         <div class="modal-body">
-          <div class="row g-3">
-            <div class="col-md-8"><label class="form-label" for="diagramName">Name</label><input class="form-control" id="diagramName" required maxlength="240"></div>
-            <div class="col-md-4"><label class="form-label" for="diagramType">Type</label>              <select class="form-select" id="diagramType"><option value="bpmn">BPMN</option><option value="sequence">Web sequence diagram</option><option value="flowchart">Flowchart</option></select></div>
-            <div class="col-md-6"><label class="form-label" for="diagramFolder">Folder</label><select class="form-select" id="diagramFolder"><option value="">No folder</option></select></div>
-            <div class="col-md-6"><label class="form-label" for="diagramTags">Tags</label><input class="form-control" id="diagramTags" placeholder="comma-separated" list="tagSuggestions"><datalist id="tagSuggestions"></datalist><div id="diagramTagChoices" class="tag-selected mt-2"></div><div id="diagramTagSuggestionsMenu" class="tag-picker tag-suggestion-menu mt-2 d-none"></div></div>
-            <div class="col-12"><label class="form-label" for="diagramDescription">Description</label><textarea class="form-control" id="diagramDescription" rows="2"></textarea></div>
-            <div class="col-12">
-              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
-                <label class="form-label mb-0" for="diagramImportCode">Import code</label>
-                <button class="btn btn-sm btn-outline-secondary" id="newDiagramAskAiBtn" type="button" data-bs-toggle="collapse" data-bs-target="#newDiagramAiBody" aria-expanded="false" aria-controls="newDiagramAiBody"><i class="bi bi-stars me-1"></i>Ask AI</button>
-              </div>
-              <textarea class="form-control font-monospace" id="diagramImportCode" rows="10" placeholder="Paste BPMN XML, web sequence diagram code, or flowchart code here. Leave blank to start from a default template."></textarea>
-              <div class="form-text">For web sequence diagrams and flowcharts, MIDENA renders Mermaid-compatible syntax. AI generation is optional and fills this import field without saving until you create the diagram.</div>
-              <div class="collapse mt-3" id="newDiagramAiBody">
-                <div class="border rounded bg-light p-3">
-                  <div class="alert alert-warning d-none" id="newDiagramAiConfigWarning" role="alert"></div>
-                  <div class="small text-secondary mb-2">Describe the diagram in plain language. You can ask follow-up questions; each AI response replaces the import code above.</div>
-                  <div class="ai-chat-log border rounded bg-white p-2 mb-2" id="newDiagramAiChatMessages" aria-live="polite"></div>
-                  <label class="form-label" for="newDiagramAiPrompt">Prompt or follow-up</label>
-                  <textarea class="form-control" id="newDiagramAiPrompt" rows="3" placeholder="Example: Create a customer support escalation flow with approval and rejected paths."></textarea>
-                  <div class="d-flex flex-wrap gap-2 mt-2">
-                    <button class="btn btn-sm btn-outline-secondary me-auto" id="newDiagramClearAiChatBtn" type="button"><i class="bi bi-arrow-counterclockwise me-1"></i>Start over</button>
-                    <button class="btn btn-sm btn-outline-primary" id="newDiagramUseAiCodeBtn" type="button" disabled><i class="bi bi-box-arrow-in-down me-1"></i>Use latest code</button>
-                    <button class="btn btn-sm btn-primary" id="newDiagramSendAiPromptBtn" type="button"><i class="bi bi-stars me-1"></i>Ask AI</button>
-                  </div>
-                </div>
+          <p class="small text-body-secondary" id="newDiagramWhere"></p>
+          <div class="nav nav-tabs mb-3" role="tablist" aria-label="How to start">
+            <button class="nav-link active" type="button" role="tab" id="newDiagramGalleryTab" data-new-tab="gallery" aria-controls="newDiagramGallery" aria-selected="true"><i class="bi bi-grid me-1" aria-hidden="true"></i>Start</button>
+            <button class="nav-link" type="button" role="tab" id="newDiagramImportTab" data-new-tab="import" aria-controls="newDiagramImport" aria-selected="false" tabindex="-1"><i class="bi bi-box-arrow-in-down me-1" aria-hidden="true"></i>Import code or file</button>
+            <button class="nav-link d-none" type="button" role="tab" id="newDiagramAskAiBtn" data-new-tab="ai" aria-controls="newDiagramAiBody" aria-selected="false" tabindex="-1"><i class="bi bi-stars me-1" aria-hidden="true"></i>Ask AI</button>
+          </div>
+
+          <div id="newDiagramGallery" role="tabpanel" aria-labelledby="newDiagramGalleryTab">
+            <h3 class="h6" id="newDiagramBlankHeading">Start blank</h3>
+            <div class="type-cards" id="newDiagramTypeCards" role="group" aria-labelledby="newDiagramBlankHeading"></div>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-4 mb-2">
+              <h3 class="h6 mb-0" id="newDiagramTemplatesHeading">Start from a template</h3>
+              <div class="btn-group btn-group-sm flex-wrap" role="group" aria-label="Templates for">
+                <button class="btn btn-outline-secondary" type="button" data-template-type="flowchart">Flowchart</button>
+                <button class="btn btn-outline-secondary" type="button" data-template-type="sequence">Web sequence</button>
+                <button class="btn btn-outline-secondary" type="button" data-template-type="bpmn">BPMN</button>
+                <button class="btn btn-outline-secondary" type="button" data-template-type="canvas">Canvas</button>
               </div>
             </div>
-            <div class="col-12"><label class="form-label" for="diagramVisibility">Visibility</label><select class="form-select" id="diagramVisibility"><option value="private">Private to me only</option><option value="internal">Private internal</option><option value="public">Public link/embed</option></select><div class="form-text">Private internal is visible to authenticated MIDENA users, but is not public or embeddable.</div></div>
+            <div class="template-cards" id="newDiagramTemplates" role="group" aria-labelledby="newDiagramTemplatesHeading" aria-live="polite"></div>
+          </div>
+
+          <div id="newDiagramImport" role="tabpanel" aria-labelledby="newDiagramImportTab" hidden>
+            <label class="form-label" for="diagramImportCode">Code</label>
+            <textarea class="form-control font-monospace" id="diagramImportCode" rows="10" placeholder="Paste BPMN XML, web sequence diagram code, flowchart code or a draw.io diagram here."></textarea>
+            <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+              <label class="form-label small mb-0" for="diagramImportFile">Or open a file</label>
+              <input class="form-control form-control-sm w-auto" type="file" id="diagramImportFile" accept=".drawio,.xml,.svg,.bpmn,.mmd,.wsd,.txt">
+              <label class="form-label small mb-0 d-none" for="diagramImportPage" id="diagramImportPageLabel">Page</label>
+              <select class="form-select form-select-sm w-auto d-none" id="diagramImportPage"></select>
+            </div>
+            <div class="form-text">MIDENA recognises BPMN XML, Mermaid flowcharts and sequence diagrams and sets the type under More options; check it before creating. For web sequence diagrams and flowcharts, MIDENA renders Mermaid-compatible syntax. A draw.io file (.drawio, .xml or .drawio.svg) becomes a canvas; MIDENA tells you what it leaves out.</div>
+          </div>
+
+          <div id="newDiagramAiBody" role="tabpanel" aria-labelledby="newDiagramAskAiBtn" hidden>
+            <div class="alert alert-warning d-none" id="newDiagramAiConfigWarning" role="alert"></div>
+            <div class="small text-body-secondary mb-2">Describe the diagram in plain language. You can ask follow-up questions; each AI response replaces the code under Import code or file, and nothing is saved until you create the diagram.</div>
+            <div class="ai-chat-log border rounded bg-body-tertiary p-2 mb-2" id="newDiagramAiChatMessages" aria-live="polite"></div>
+            <label class="form-label" for="newDiagramAiPrompt">Prompt or follow-up</label>
+            <textarea class="form-control" id="newDiagramAiPrompt" rows="3" placeholder="Example: Create a customer support escalation flow with approval and rejected paths."></textarea>
+            <div class="d-flex flex-wrap gap-2 mt-2">
+              <button class="btn btn-sm btn-outline-secondary me-auto" id="newDiagramClearAiChatBtn" type="button"><i class="bi bi-arrow-counterclockwise me-1"></i>Start over</button>
+              <button class="btn btn-sm btn-outline-primary" id="newDiagramUseAiCodeBtn" type="button" disabled><i class="bi bi-box-arrow-in-down me-1"></i>Use latest code</button>
+              <button class="btn btn-sm btn-primary" id="newDiagramSendAiPromptBtn" type="button"><i class="bi bi-stars me-1"></i>Ask AI</button>
+            </div>
+          </div>
+
+          <div class="border-top mt-4 pt-2">
+            <button class="btn btn-link px-0" type="button" id="newDiagramMoreBtn" aria-expanded="false" aria-controls="newDiagramMore"><i class="bi bi-chevron-right me-1" aria-hidden="true"></i>More options</button>
+            <div id="newDiagramMore" hidden>
+              <div class="row g-3 mt-0">
+                <div class="col-md-8"><label class="form-label" for="diagramName">Name</label><input class="form-control" id="diagramName" maxlength="240" placeholder="Untitled flowchart"></div>
+                <div class="col-md-4"><label class="form-label" for="diagramType">Type</label><select class="form-select" id="diagramType"><option value="flowchart">Flowchart</option><option value="sequence">Web sequence diagram</option><option value="bpmn">BPMN</option><option value="canvas">Canvas (free layout)</option></select></div>
+                <div class="col-12"><label class="form-label" for="diagramTemplate">Start from</label><select class="form-select" id="diagramTemplate"><option value="">Blank</option></select><div class="form-text" id="diagramTemplateHelp">A template gives the first version its content. Choose Blank to start empty or to import code.</div></div>
+                <div class="col-md-6"><label class="form-label" for="diagramFolder">Folder</label><select class="form-select" id="diagramFolder"><option value="">No folder</option></select></div>
+                <div class="col-md-6"><label class="form-label" for="diagramTags">Tags</label><input class="form-control" id="diagramTags" placeholder="comma-separated" list="tagSuggestions"><datalist id="tagSuggestions"></datalist><div id="diagramTagChoices" class="tag-selected mt-2"></div><div id="diagramTagSuggestionsMenu" class="tag-picker tag-suggestion-menu mt-2 d-none"></div></div>
+                <div class="col-12"><label class="form-label" for="diagramDescription">Description</label><textarea class="form-control" id="diagramDescription" rows="2"></textarea></div>
+                <div class="col-12"><label class="form-label" for="diagramVisibility">Visibility</label><select class="form-select" id="diagramVisibility"><option value="private">Only me and people I share with</option><option value="internal">Shared internally</option><option value="public">Public link and embed</option></select><div class="form-text">Shared internally: every signed-in MIDENA user can find and open it; it is not public or embeddable. After creating it, share it with named people from the diagram's Sharing panel. <span data-admin-note>Administrators can always see every diagram, as can accounts an administrator allows to read private diagrams.</span></div></div>
+                <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" id="diagramApiAccess"><label class="form-check-label" for="diagramApiAccess">Allow this diagram to be fetched through the API</label></div><div class="form-text">Other applications holding a MIDENA API token, such as KEEN, can then list this diagram and show its drawing, to people who may not use MIDENA. This is separate from public links and embedding.</div></div>
+              </div>
+            </div>
           </div>
         </div>
-        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" type="submit">Create</button></div>
+        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" type="submit" id="newDiagramCreateBtn" hidden>Create</button></div>
       </form>
     </div>
   </div>
 
-  
   <script src="/vendor/bootstrap/bootstrap.bundle.min.js"></script>
   <script type="module" src="/mosp-shell.js"></script>
   <script defer src="/app.js"></script>
+  <script defer src="/rendered-diagram-interactions.js"></script>
+  <script defer src="/pages/canvas-model.js"></script>
   <script defer src="/pages/index.js"></script>
 </body>
 </html>

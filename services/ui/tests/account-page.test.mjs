@@ -53,9 +53,10 @@ function accountPage(t, options = {}) {
     shortcuts: structuredClone(options.shortcuts || []),
     subscriptions: structuredClone(options.subscriptions || []),
     fail: { ...options.fail },
+    aiRequests: structuredClone(options.aiRequests || []),
   };
   const themes = [];
-  const api = (method, path, body) => {
+  const api = (method, path, body, query) => {
     const failure = world.fail[`${method} ${path}`];
     if (failure) return [failure[0], { detail: failure[1] }];
     if (path === "/api/v1/frameworks")
@@ -108,24 +109,61 @@ function accountPage(t, options = {}) {
       );
       return [200, {}];
     }
+    if (path === "/api/v1/me/ai-history") {
+      const offset = Number(query.get("offset"));
+      const size = options.aiPage || 50;
+      return [
+        200,
+        {
+          items: world.aiRequests
+            .slice(offset, offset + size)
+            .map(({ id, created_at, diagram, outcome, prompt }) => ({
+              id,
+              created_at,
+              diagram,
+              outcome,
+              prompt: prompt.slice(0, 20),
+            })),
+          total: world.aiRequests.length,
+          offset,
+          limit: size,
+        },
+      ];
+    }
+    const aiRequest = path.match(/^\/api\/v1\/me\/ai-history\/(.+)$/);
+    if (aiRequest) {
+      const id = decodeURIComponent(aiRequest[1]);
+      const found = world.aiRequests.find((item) => item.id === id);
+      if (!found) return [404, { detail: "AI request not found" }];
+      if (method === "DELETE") {
+        world.aiRequests = world.aiRequests.filter((item) => item.id !== id);
+        return [200, { ok: true }];
+      }
+      return [200, found];
+    }
     if (path === "/api/v1/me/questions")
       return [200, { items: options.questions || [] }];
     return null;
   };
-  return appPage(t, "account.html", "pages/account.js", {
-    me: local_account(),
-    ...options,
-    api,
-    setup(window) {
-      if (options.designSystem) {
-        window.mospUi.THEMES = [
-          { id: "ink", name: "Ink" },
-          { id: "paper", name: "Paper" },
-        ];
-        window.mospUi.applyTheme = (id) => themes.push(id);
-      }
+  return appPage(
+    t,
+    "account.html",
+    ["pages/ai-history-view.js", "pages/account.js"],
+    {
+      me: local_account(),
+      ...options,
+      api,
+      setup(window) {
+        if (options.designSystem) {
+          window.mospUi.THEMES = [
+            { id: "ink", name: "Ink" },
+            { id: "paper", name: "Paper" },
+          ];
+          window.mospUi.applyTheme = (id) => themes.push(id);
+        }
+      },
     },
-  }).then((page) => ({
+  ).then((page) => ({
     ...page,
     world,
     themes,
@@ -203,6 +241,7 @@ test("start pages are offered by role and the saved one is selected", async (t) 
   assert.deepEqual(options(engineer), [
     "/index.html",
     "/folders.html",
+    "/templates.html",
     "/tags.html",
     "/account.html",
   ]);
@@ -216,6 +255,7 @@ test("start pages are offered by role and the saved one is selected", async (t) 
   assert.deepEqual(options(admin), [
     "/index.html",
     "/folders.html",
+    "/templates.html",
     "/tags.html",
     "/account.html",
     "/admin.html",
@@ -602,7 +642,10 @@ test("mail sent to the account is listed with its delivery state", async (t) => 
     ],
   });
   assert.equal(page.$("mailCard").classList.contains("d-none"), false);
-  assert.equal(page.$("mailSummary").textContent, "3 queued e-mail(s)");
+  assert.equal(
+    page.$("mailSummary").textContent,
+    "3 e-mail(s) to this account",
+  );
   assert.deepEqual(
     [...page.$("mailList").querySelectorAll(".badge")].map((badge) => [
       badge.textContent.trim(),
@@ -635,4 +678,199 @@ test("a page that cannot load its shortcuts says why", async (t) => {
     fail: { "GET /api/v1/me/shortcuts": [500, "Shortcuts unavailable"] },
   });
   assert.deepEqual(page.toasts(), [["danger", "Shortcuts unavailable"]]);
+});
+
+const HOSTILE = '<img src=x onerror="window.pwned=1">';
+const AI_REQUESTS = [
+  {
+    id: "r-2",
+    created_at: "2026-12-02T09:00:00Z",
+    diagram: { uuid: "d-1", name: `Flow ${HOSTILE}` },
+    diagram_type: "flowchart",
+    prompt: `Draw ${HOSTILE} please`,
+    earlier_messages: [{ role: "assistant", content: `was ${HOSTILE}` }],
+    current_source: `flowchart LR\nA["${HOSTILE}"]`,
+    answer: `flowchart LR\nB["${HOSTILE}"]`,
+    outcome: "ok",
+    model: "model-x",
+    detail: null,
+    tokens: null,
+    duration_ms: 800,
+  },
+  {
+    id: "r-1",
+    created_at: "2026-12-01T09:00:00Z",
+    diagram: null,
+    diagram_type: "sequence",
+    prompt: "Older",
+    earlier_messages: [],
+    current_source: null,
+    answer: null,
+    outcome: "failed",
+    model: "model-x",
+    detail: "The AI provider timed out while generating the diagram.",
+    tokens: null,
+    duration_ms: 300000,
+  },
+];
+
+const aiRows = (page) =>
+  [...page.doc.querySelectorAll("#aiHistoryList tbody tr")].map((row) =>
+    [...row.querySelectorAll("td")].map((td) => td.textContent),
+  );
+
+test("the AI history tab lists the account's own requests and opens one as text", async (t) => {
+  const page = await accountPage(t, {
+    hash: "#ai-history",
+    aiRequests: AI_REQUESTS,
+  });
+  assert.deepEqual(page.record.tabs, ["ai-history"]);
+  assert.deepEqual(
+    page.asked().filter((call) => call.includes("ai-history")),
+    ["GET /api/v1/me/ai-history?offset=0"],
+  );
+  assert.match(
+    page.$("tabAiHistory").textContent,
+    /Administrators can read these to review what was sent to the AI provider\. They are deleted after a period an administrator sets/,
+  );
+  assert.equal(page.$("aiHistoryStatus").textContent, "2 AI request(s).");
+  assert.deepEqual(
+    aiRows(page).map((row) => row.slice(2)),
+    [
+      ["Returned", "Draw <img src=x oner", "Open Delete"],
+      ["Failed", "Older", "Open Delete"],
+    ],
+  );
+  assert.equal(aiRows(page)[0][1], `Flow ${HOSTILE}`);
+  assert.equal(page.$("aiHistoryMore").hidden, true);
+
+  await page.click(page.doc.querySelector('[data-request-id="r-2"] button'));
+  const detail = page.$("aiHistoryDetail");
+  assert.equal(detail.hidden, false);
+  assert.match(
+    detail.textContent,
+    /Administrators can read this request too\./,
+  );
+  assert.deepEqual(
+    [...detail.querySelectorAll("pre")].map((pre) => pre.textContent),
+    [
+      `Draw ${HOSTILE} please`,
+      `was ${HOSTILE}`,
+      `flowchart LR\nA["${HOSTILE}"]`,
+      `flowchart LR\nB["${HOSTILE}"]`,
+    ],
+  );
+  assert.equal(page.doc.querySelector("#tabAiHistory img"), null);
+  assert.equal(page.window.pwned, undefined);
+  assert.equal(
+    detail.querySelector("dd a").getAttribute("href"),
+    "/diagram.html?id=d-1",
+  );
+  // The account's own page shows no account column.
+  assert.equal(
+    [...detail.querySelectorAll("dt")].some(
+      (dt) => dt.textContent === "Account",
+    ),
+    false,
+  );
+
+  await page.click(page.doc.querySelector('[data-request-id="r-1"] button'));
+  assert.match(detail.textContent, /Reason.*timed out/);
+  assert.match(detail.textContent, /Duration300\.0 s/);
+  await page.click(detail.querySelector(".card-header button"));
+  assert.equal(detail.hidden, true);
+});
+
+test("the AI history loads when its tab is first shown, a page at a time", async (t) => {
+  const page = await accountPage(t, { aiRequests: AI_REQUESTS, aiPage: 1 });
+  const listed = () =>
+    page.asked().filter((call) => call.includes("ai-history"));
+  assert.deepEqual(listed(), []);
+  const tab = page.$("tabBtnAiHistory");
+  tab.dispatchEvent(new page.window.Event("shown.bs.tab", { bubbles: true }));
+  tab.dispatchEvent(new page.window.Event("shown.bs.tab", { bubbles: true }));
+  await page.wait();
+  assert.deepEqual(listed(), ["GET /api/v1/me/ai-history?offset=0"]);
+  assert.equal(page.window.location.hash, "#ai-history");
+  assert.equal(page.$("aiHistoryMore").hidden, false);
+  await page.click("aiHistoryMore");
+  assert.deepEqual(listed().at(-1), "GET /api/v1/me/ai-history?offset=1");
+  assert.deepEqual(
+    aiRows(page).map((row) => row[3]),
+    ["Draw <img src=x oner", "Older"],
+  );
+  assert.equal(page.$("aiHistoryMore").hidden, true);
+});
+
+test("deleting an AI request asks first, then lists what is left", async (t) => {
+  const declined = await accountPage(t, {
+    hash: "#ai-history",
+    aiRequests: AI_REQUESTS,
+    confirm: false,
+  });
+  await declined.click(
+    declined.doc.querySelector('[data-request-id="r-2"] .btn-outline-danger'),
+  );
+  assert.deepEqual(declined.record.confirms, [
+    "Delete this AI request? It cannot be restored.",
+  ]);
+  assert.deepEqual(declined.sent("DELETE", "/api/v1/me/ai-history/r-2"), []);
+
+  const page = await accountPage(t, {
+    hash: "#ai-history",
+    aiRequests: AI_REQUESTS,
+  });
+  // The open record closes when it is deleted.
+  await page.click(page.doc.querySelector('[data-request-id="r-2"] button'));
+  await page.click(
+    page.doc.querySelector('[data-request-id="r-2"] .btn-outline-danger'),
+  );
+  assert.deepEqual(page.sent("DELETE", "/api/v1/me/ai-history/r-2"), [
+    undefined,
+  ]);
+  assert.deepEqual(page.toasts(), [["success", "AI request deleted."]]);
+  assert.equal(page.$("aiHistoryDetail").hidden, true);
+  assert.deepEqual(
+    aiRows(page).map((row) => row[3]),
+    ["Older"],
+  );
+  // Another record stays open while one is deleted.
+  await page.click(page.doc.querySelector('[data-request-id="r-1"] button'));
+  page.world.fail["DELETE /api/v1/me/ai-history/r-1"] = [
+    404,
+    "AI request not found",
+  ];
+  await page.click(
+    page.doc.querySelector('[data-request-id="r-1"] .btn-outline-danger'),
+  );
+  assert.deepEqual(page.toasts().at(-1), ["danger", "AI request not found"]);
+  assert.equal(page.$("aiHistoryDetail").hidden, false);
+
+  page.world.fail = {};
+  await page.click(
+    page.doc.querySelector('[data-request-id="r-1"] .btn-outline-danger'),
+  );
+  assert.equal(
+    page.$("aiHistoryStatus").textContent,
+    "You have no AI requests on record.",
+  );
+  assert.equal(page.$("aiHistoryList").children.length, 0);
+});
+
+test("an AI history that cannot load or open says why", async (t) => {
+  const page = await accountPage(t, {
+    hash: "#ai-history",
+    fail: { "GET /api/v1/me/ai-history": [500, "History unavailable"] },
+  });
+  assert.equal(page.$("aiHistoryStatus").textContent, "History unavailable");
+  const opened = await accountPage(t, {
+    hash: "#ai-history",
+    aiRequests: AI_REQUESTS,
+    fail: { "GET /api/v1/me/ai-history/r-1": [404, "AI request not found"] },
+  });
+  await opened.click(
+    opened.doc.querySelector('[data-request-id="r-1"] button'),
+  );
+  assert.deepEqual(opened.toasts(), [["danger", "AI request not found"]]);
+  assert.equal(opened.$("aiHistoryDetail").hidden, true);
 });

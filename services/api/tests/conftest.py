@@ -36,14 +36,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app.api.routes  # noqa: E402,F401
 import app.db.models  # noqa: E402,F401
 import fakeredis  # noqa: E402
+import httpx2 as httpx  # noqa: E402
 import pytest  # noqa: E402
 
 # Import the model modules so their tables register on the shared metadata
 # before any create_all: nothing in this conftest imports the application
 # eagerly, and an empty metadata silently creates an empty schema.
 from app import db as _app_db  # noqa: E402,F401  (keeps models registered)
+from app.core.config import settings  # noqa: E402
+from app.db.models import AiHistorySettings  # noqa: E402
 from app.db.session import Base, SessionLocal, engine  # noqa: E402
+from app.services import diagram_ai  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from mosp.core.datetime_utils import utc_now_naive  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 
@@ -85,13 +90,17 @@ def truncate_all() -> None:
 
 @pytest.fixture(autouse=True)
 def _fresh_database():
-    """Every test starts from empty tables and the permission catalogue."""
+    """Every test starts from empty tables, the permission catalogue and the
+    rows the migrations seed."""
     from app.security.permissions import seed_default_permissions
 
     create_all()
     truncate_all()
     with SessionLocal() as s:
         seed_default_permissions(s)
+        # As 0005_ai_history seeds it.
+        s.add(AiHistorySettings(id=1, retention_days=30, updated_at=utc_now_naive()))
+        s.commit()
     yield
     truncate_all()
 
@@ -194,6 +203,20 @@ ROLE_PERMISSIONS = {
         "diagram.write",
         "diagram.comment",
         "diagram.export",
+    ),
+    # Writing without reading others' private diagrams.
+    "writer": ("diagram.write",),
+    # Template management alone.
+    "template_manager": ("template.manage",),
+    # AI generation alone, as a group might grant it.
+    "ai_user": ("diagram.ai",),
+    # A contributor the administrator also lets use AI generation.
+    "ai_contributor": (
+        "diagram.read_private",
+        "diagram.write",
+        "diagram.comment",
+        "diagram.export",
+        "diagram.ai",
     ),
     "architect": (
         "diagram.read_private",
@@ -300,7 +323,6 @@ class _Outbox:
 @pytest.fixture()
 def outbox(monkeypatch):
     """Mail configured, with delivery hand-offs recorded instead of sent."""
-    from app.core.config import settings
     from app.tasks import notifications as notification_tasks
 
     monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
@@ -308,3 +330,44 @@ def outbox(monkeypatch):
     box = _Outbox()
     monkeypatch.setattr(notification_tasks, "deliver_notifications", box)
     return box
+
+
+@pytest.fixture()
+def provider(monkeypatch):
+    """AI generation configured, with the provider played by a handler at the
+    HTTP transport: ``state["answer"]`` is (status, body) or a callable
+    returning a response, and ``seen`` keeps every request sent."""
+    monkeypatch.setattr(settings, "ai_api_key", "sk-test")
+    monkeypatch.setattr(settings, "ai_model", "model-x")
+    monkeypatch.setattr(settings, "ai_api_base_url", "https://ai.example/v1")
+    state = {
+        "answer": (
+            200,
+            {
+                "choices": [
+                    {"message": {"content": "```mermaid\nflowchart LR\nA-->B\n```"}}
+                ]
+            },
+        )
+    }
+    seen: list[httpx.Request] = []
+
+    def handler(request):
+        seen.append(request)
+        if callable(state["answer"]):
+            return state["answer"]()
+        status, body = state["answer"]
+        if isinstance(body, bytes):
+            return httpx.Response(status, content=body)
+        if status in (301, 302):
+            return httpx.Response(status, headers={"Location": "https://evil.example/"})
+        return httpx.Response(status, json=body)
+
+    real = httpx.AsyncClient
+
+    def client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(diagram_ai.httpx, "AsyncClient", client)
+    return seen, state

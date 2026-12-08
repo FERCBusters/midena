@@ -52,6 +52,13 @@
         requireAny: ["can_manage_folders", "is_admin"],
       },
       {
+        // Every account starts diagrams from templates; managers change them.
+        key: "templates",
+        label: "Templates",
+        href: "/templates.html",
+        requireAny: ["user"],
+      },
+      {
         key: "tags",
         label: "Tags",
         href: "/tags.html",

@@ -347,7 +347,8 @@ test("preferences that fail to load fall back to the defaults", async (t) => {
     default_start_page: "/index.html",
     sticky_enabled: false,
     auto_apply_enabled: true,
-    diagram_source_collapsed_by_default: true,
+    // The source shows beside the preview until the account chooses.
+    diagram_source_collapsed_by_default: false,
     diagram_sidebar_collapsed_by_default: true,
   });
   // Loaded once, they are not asked for again.

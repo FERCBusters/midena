@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { bundleCodemirror } from "./codemirror-bundle.mjs";
+import { bundleMaxgraph } from "./maxgraph-bundle.mjs";
 import { checkGitPackages } from "./vendor-guard.mjs";
 
 const root = process.cwd();
@@ -64,11 +66,21 @@ copy(
   nm("bpmn-js", "dist", "bpmn-modeler.production.min.js"),
   out("bpmn-js", "bpmn-modeler.production.min.js"),
 );
+// The public and embed pages show BPMN in the navigated viewer: it moves and
+// zooms like the modeller, without editing.
 copy(
-  nm("bpmn-js", "dist", "bpmn-viewer.production.min.js"),
-  out("bpmn-js", "bpmn-viewer.production.min.js"),
+  nm("bpmn-js", "dist", "bpmn-navigated-viewer.production.min.js"),
+  out("bpmn-js", "bpmn-navigated-viewer.production.min.js"),
 );
 copyDir(nm("bpmn-js", "dist", "assets"), out("bpmn-js", "assets"));
+
+// The canvas editor's graph library, bundled into one classic script with
+// its eval removed (scripts/maxgraph-bundle.mjs).
+await bundleMaxgraph(root);
+
+// The source editor's library, bundled into one classic script
+// (scripts/codemirror-bundle.mjs).
+await bundleCodemirror(root);
 
 // MOSP design system (first-party, pinned by commit, tree reviewed above).
 for (const file of [

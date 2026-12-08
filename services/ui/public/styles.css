@@ -2,8 +2,41 @@
    palettes) through this stylesheet, as KEEN's and OSPMAE's do. */
 @import url("/vendor/mosp-design-system/styles.css");
 
+/* Colours: the page's chrome takes every colour from the design system's
+   tokens (Bootstrap's --bs-* as the palettes set them), so each palette, in
+   light and dark mode, colours the editor, the lists, the inspector and the
+   dialogs. Literal colours appear only between "literal-colours" markers,
+   each saying why, and only as tokens; tests/theme-colours.test.mjs refuses
+   any other. */
+
+/* literal-colours: the paper. A diagram carries its own colours, drawn for
+   a light ground, and its exports keep that ground, so the drawing area is
+   paper in every theme: the editor's previews and canvases, the public and
+   embed pages, thumbnails and template previews. What MIDENA itself draws
+   on the paper (notes, comment markers, the canvas grid) takes these
+   colours. */
+:root {
+  --midena-paper: #fff;
+  --midena-paper-ink: #212529;
+  --midena-paper-muted: #595f66;
+  --midena-paper-grid: rgba(148, 163, 184, 0.22);
+  --midena-paper-comment: #fff3cd;
+  --midena-paper-comment-hover: #ffe69c;
+  --midena-paper-comment-bubble: #fff8db;
+  --midena-paper-comment-border: #b58100;
+  --midena-paper-comment-ink: #664d03;
+}
+/* end literal-colours */
+
 :root {
   --midena-canvas-min-height: 72vh;
+  /* Focus rings: on the page's surfaces the link colour, which each palette
+     keeps readable in light and dark mode; on the paper the accent, which
+     reads on a light ground. */
+  --midena-focus-color: var(--bs-link-color);
+  --midena-paper-focus: var(--bs-primary);
+  /* Text in the accent colour on the page's surfaces. */
+  --midena-accent-text: var(--bs-link-color);
 }
 /* A flat theme canvas, as in KEEN. */
 body {
@@ -12,36 +45,46 @@ body {
 .diagram-card {
   overflow: hidden;
 }
+/* The paper surfaces. Muted text on them stays muted, in paper colours. */
+.diagram-canvas,
+.embed-body,
+.embed-canvas,
+.sequence-preview,
+.canvas-frame,
+.template-preview,
+.diagram-thumb,
+.version-view-drawing {
+  --bs-secondary-color: var(--midena-paper-muted);
+  background: var(--midena-paper);
+  color: var(--midena-paper-ink);
+}
 .diagram-canvas {
   min-height: var(--midena-canvas-min-height);
-  background: #fff;
 }
 .embed-body {
   margin: 0;
-  background: #fff;
   overflow: hidden;
 }
 .embed-canvas {
   width: 100vw;
   height: calc(100vh - 72px);
   min-height: 300px;
-  background: #fff;
 }
 .diagram-chrome-header,
 .diagram-chrome-footer {
   min-height: 32px;
   padding: 0.45rem 0.75rem;
   font-size: 0.875rem;
-  color: #495057;
-  background: #f8f9fa;
-  border-color: #dee2e6;
+  color: var(--bs-secondary-color);
+  background: var(--bs-tertiary-bg);
+  border-color: var(--bs-border-color);
   white-space: pre-wrap;
 }
 .diagram-chrome-header {
-  border-bottom: 1px solid #dee2e6;
+  border-bottom: 1px solid var(--bs-border-color);
 }
 .diagram-chrome-footer {
-  border-top: 1px solid #dee2e6;
+  border-top: 1px solid var(--bs-border-color);
 }
 .path-cell {
   max-width: 38rem;
@@ -52,24 +95,20 @@ body {
 .djs-context-pad {
   font-size: 14px;
 }
-.bjs-powered-by {
-  display: none;
-}
-
 /* BPMN editor sizing and linked-entity affordances */
 .diagram-card {
   height: calc(100vh - 10.5rem);
-  min-height: 720px;
+  min-height: 24rem;
   display: flex;
   flex-direction: column;
 }
 .diagram-canvas {
   flex: 1 1 auto;
   height: auto;
-  min-height: 640px;
+  min-height: 20rem;
   width: 100%;
   position: relative;
-  border: 1px solid #dee2e6;
+  border: 1px solid var(--bs-border-color);
 }
 .diagram-canvas .djs-container,
 .diagram-canvas .viewport {
@@ -77,7 +116,7 @@ body {
   height: 100% !important;
 }
 .midena-linked-element .djs-visual > :is(rect, circle, ellipse, polygon, path) {
-  stroke: var(--bs-primary, #6f42c1) !important;
+  stroke: var(--bs-primary) !important;
   stroke-width: 3px !important;
 }
 .midena-linked-element .djs-visual {
@@ -89,15 +128,15 @@ body {
   max-width: 14rem;
   padding: 0.15rem 0.45rem;
   border-radius: 999px;
-  background: var(--bs-primary-bg-subtle, #e7dcff);
-  border: 1px solid var(--bs-primary, #6f42c1);
-  color: var(--bs-primary-text-emphasis, #3d2470);
+  background: var(--bs-primary-bg-subtle);
+  border: 1px solid var(--bs-primary);
+  color: var(--bs-primary-text-emphasis);
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.1;
   white-space: nowrap;
   text-decoration: none;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+  box-shadow: var(--bs-box-shadow-sm);
   pointer-events: auto;
 }
 .midena-entity-link-overlay::after {
@@ -111,7 +150,7 @@ body {
 .midena-commented-element
   .djs-visual
   > :is(rect, circle, ellipse, polygon, path) {
-  filter: drop-shadow(0 0 4px rgba(255, 193, 7, 0.85));
+  filter: drop-shadow(0 0 4px rgba(var(--bs-warning-rgb), 0.85));
 }
 .midena-comment-overlay {
   position: relative;
@@ -119,14 +158,14 @@ body {
   align-items: center;
   padding: 0.12rem 0.4rem;
   border-radius: 0.35rem;
-  border: 1px solid #b58100;
-  background: #fff3cd;
-  color: #664d03;
+  border: 1px solid var(--midena-paper-comment-border);
+  background: var(--midena-paper-comment);
+  color: var(--midena-paper-comment-ink);
   font-size: 0.72rem;
   font-weight: 600;
   line-height: 1.1;
   white-space: nowrap;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--bs-box-shadow-sm);
   pointer-events: auto;
 }
 .midena-comment-overlay::before {
@@ -135,7 +174,7 @@ body {
 }
 .midena-comment-overlay:hover,
 .midena-comment-overlay:focus {
-  background: #ffe69c;
+  background: var(--midena-paper-comment-hover);
 }
 .midena-comment-bubble {
   position: absolute;
@@ -148,10 +187,10 @@ body {
   max-width: 24rem;
   padding: 0.55rem 0.65rem;
   border-radius: 0.5rem;
-  border: 1px solid #b58100;
-  background: #fff8db;
-  color: #664d03;
-  box-shadow: 0 0.35rem 0.9rem rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--midena-paper-comment-border);
+  background: var(--midena-paper-comment-bubble);
+  color: var(--midena-paper-comment-ink);
+  box-shadow: var(--bs-box-shadow);
   white-space: normal;
   text-align: left;
   font-size: 0.82rem;
@@ -166,9 +205,9 @@ body {
   width: 0.7rem;
   height: 0.7rem;
   transform: rotate(45deg);
-  border-left: 1px solid #b58100;
-  border-top: 1px solid #b58100;
-  background: #fff8db;
+  border-left: 1px solid var(--midena-paper-comment-border);
+  border-top: 1px solid var(--midena-paper-comment-border);
+  background: var(--midena-paper-comment-bubble);
 }
 .midena-comment-overlay:hover .midena-comment-bubble,
 .midena-comment-overlay:focus .midena-comment-bubble,
@@ -179,7 +218,7 @@ body {
   display: block;
   padding-bottom: 0.45rem;
   margin-bottom: 0.45rem;
-  border-bottom: 1px solid rgba(181, 129, 0, 0.25);
+  border-bottom: 1px solid var(--midena-paper-comment-hover);
 }
 .midena-comment-bubble-item:last-child {
   padding-bottom: 0;
@@ -201,15 +240,15 @@ body {
 }
 @keyframes midenaCommentFlash {
   0% {
-    border-color: #b58100;
-    box-shadow: 0 0 0 0.28rem rgba(255, 193, 7, 0.45);
+    border-color: var(--bs-warning);
+    box-shadow: 0 0 0 0.28rem rgba(var(--bs-warning-rgb), 0.45);
   }
   65% {
-    border-color: #b58100;
-    box-shadow: 0 0 0 0.18rem rgba(255, 193, 7, 0.22);
+    border-color: var(--bs-warning);
+    box-shadow: 0 0 0 0.18rem rgba(var(--bs-warning-rgb), 0.22);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(255, 193, 7, 0);
+    box-shadow: 0 0 0 0 rgba(var(--bs-warning-rgb), 0);
   }
 }
 /* Tag search and sequence diagram support */
@@ -241,14 +280,13 @@ body {
 .sequence-pane {
   flex: 1 1 auto;
   min-height: calc(100vh - 11rem);
-  background: #fff;
   display: grid;
   grid-template-rows: auto auto;
 }
 .sequence-source-panel {
   padding: 0.85rem;
-  border-bottom: 1px solid #dee2e6;
-  background: #f8f9fa;
+  border-bottom: 1px solid var(--bs-border-color);
+  background: var(--bs-tertiary-bg);
 }
 .sequence-source {
   min-height: 10rem;
@@ -259,7 +297,6 @@ body {
   min-height: 72vh;
   padding: 1.25rem;
   overflow: auto;
-  background: #fff;
   display: block;
 }
 .sequence-preview svg,
@@ -295,10 +332,10 @@ body {
   gap: 0.35rem;
 }
 .tag-choice {
-  --tag-color: #6f42c1;
+  --tag-color: var(--bs-primary);
   border: 1px solid var(--tag-color);
-  background: color-mix(in srgb, var(--tag-color) 12%, #fff);
-  color: #212529;
+  background: color-mix(in srgb, var(--tag-color) 12%, var(--bs-body-bg));
+  color: var(--bs-body-color);
   border-radius: 999px;
   padding: 0.15rem 0.55rem;
   font-size: 0.8125rem;
@@ -307,7 +344,7 @@ body {
 .tag-choice:hover,
 .tag-choice:focus {
   background: var(--tag-color);
-  color: #fff;
+  color: var(--bs-white);
 }
 .tag-selected {
   display: flex;
@@ -321,7 +358,7 @@ body {
 .tag-remove {
   border: 0;
   background: transparent;
-  color: #6c757d;
+  color: var(--bs-secondary-color);
   margin-left: -0.2rem;
   margin-right: 0.35rem;
   padding: 0 0.1rem;
@@ -329,15 +366,12 @@ body {
 }
 .tag-remove:hover,
 .tag-remove:focus {
-  color: #dc3545;
+  color: var(--bs-danger-text-emphasis);
 }
 .tag-suggestion-menu {
   padding-top: 0.1rem;
 }
 
-.diagram-sidebar {
-  transition: opacity 0.15s ease-in-out;
-}
 .sidebar-section-toggle {
   white-space: nowrap;
 }
@@ -358,8 +392,7 @@ body {
 .editor-collapsed #bpmnToolbar,
 .editor-collapsed .sequence-source-panel,
 .editor-collapsed .djs-palette,
-.editor-collapsed .djs-context-pad,
-.editor-collapsed .bjs-powered-by {
+.editor-collapsed .djs-context-pad {
   display: none !important;
 }
 
@@ -398,7 +431,7 @@ body {
   filter: brightness(0.96);
 }
 .tag-filter-selected {
-  box-shadow: 0 0 0 0.16rem rgba(111, 66, 193, 0.24);
+  box-shadow: 0 0 0 0.16rem rgba(var(--bs-primary-rgb), 0.24);
 }
 
 .tag-link-pill {
@@ -417,7 +450,7 @@ body {
   pointer-events: none;
 }
 .midena-rendered-target-hit {
-  fill: rgba(111, 66, 193, 0.025);
+  fill: rgba(var(--bs-primary-rgb), 0.025);
   stroke: transparent;
   stroke-width: 2px;
   stroke-dasharray: 6 4;
@@ -427,17 +460,15 @@ body {
 .midena-rendered-target-hit:hover,
 .midena-rendered-target-hit:focus,
 .midena-rendered-target-hit.selected {
-  fill: rgba(111, 66, 193, 0.08);
-  stroke: var(--bs-primary, #6f42c1);
+  fill: rgba(var(--bs-primary-rgb), 0.08);
+  stroke: var(--midena-paper-focus);
 }
-.midena-rendered-target-hit.linked:not(.selected) {
-  stroke: var(--bs-primary, #6f42c1);
+.midena-rendered-target-hit.linked:not(.selected),
+.midena-rendered-target-hit.linked.commented:not(.selected) {
+  stroke: var(--bs-primary);
 }
 .midena-rendered-target-hit.commented:not(.selected) {
-  stroke: #b58100;
-}
-.midena-rendered-target-hit.linked.commented:not(.selected) {
-  stroke: #6f42c1;
+  stroke: var(--midena-paper-comment-border);
 }
 .midena-rendered-link-pill,
 .midena-rendered-comment-pill {
@@ -446,13 +477,13 @@ body {
   text-decoration: none;
 }
 .midena-rendered-link-pill rect {
-  fill: var(--bs-primary-bg-subtle, #e7dcff);
-  stroke: var(--bs-primary, #6f42c1);
+  fill: var(--bs-primary-bg-subtle);
+  stroke: var(--bs-primary);
   stroke-width: 1px;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.18));
+  filter: drop-shadow(0 1px 2px rgba(var(--bs-black-rgb), 0.18));
 }
 .midena-rendered-link-pill text {
-  fill: var(--bs-primary-text-emphasis, #3d2470);
+  fill: var(--bs-primary-text-emphasis);
   font-family: Arial, sans-serif;
   font-size: 11px;
   font-weight: 700;
@@ -463,13 +494,13 @@ body {
   text-decoration: underline;
 }
 .midena-rendered-comment-pill rect {
-  fill: #fff3cd;
-  stroke: #b58100;
+  fill: var(--midena-paper-comment);
+  stroke: var(--midena-paper-comment-border);
   stroke-width: 1px;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.18));
+  filter: drop-shadow(0 1px 2px rgba(var(--bs-black-rgb), 0.18));
 }
 .midena-rendered-comment-pill text {
-  fill: #664d03;
+  fill: var(--midena-paper-comment-ink);
   font-family: Arial, sans-serif;
   font-size: 11px;
   font-weight: 700;
@@ -477,15 +508,20 @@ body {
 }
 .midena-rendered-comment-pill:hover rect,
 .midena-rendered-comment-pill:focus rect {
-  fill: #ffe69c;
+  fill: var(--midena-paper-comment-hover);
 }
 
-/* Global diagram theming */
+/* literal-colours: the diagram theme's defaults. They are a BPMN drawing's
+   own colours on the paper; an administrator's diagram theme replaces them
+   (diagram-render.js), and exports carry them. */
 :root {
   --midena-diagram-fill: #ffffff;
   --midena-diagram-stroke: #344054;
   --midena-diagram-text: #1f2937;
   --midena-diagram-connector: #667085;
+}
+/* end literal-colours */
+:root {
   --midena-diagram-border-width: 1.5px;
   --midena-diagram-connector-width: 1.8px;
   --midena-diagram-font-family: Arial, sans-serif;
@@ -529,7 +565,7 @@ body {
   display: none !important;
 }
 .source-panel-collapsed .sequence-source-panel {
-  border-bottom-color: #eef0f3;
+  border-bottom-color: var(--bs-border-color-translucent);
 }
 
 /* Optional AI diagram generation chat */
@@ -539,15 +575,15 @@ body {
   overflow: auto;
 }
 .ai-chat-message {
-  border: 1px solid #dee2e6;
+  border: 1px solid var(--bs-border-color);
   border-radius: 0.65rem;
   padding: 0.65rem 0.75rem;
-  background: #fff;
+  background: var(--bs-body-bg);
 }
 .ai-chat-user {
   margin-left: 8%;
-  border-color: var(--bs-primary-border-subtle, #b6d4fe);
-  background: var(--bs-primary-bg-subtle, #cfe2ff);
+  border-color: var(--bs-primary-border-subtle);
+  background: var(--bs-primary-bg-subtle);
 }
 .ai-chat-assistant {
   margin-right: 8%;
@@ -558,136 +594,899 @@ body {
   max-height: 24rem;
   overflow: auto;
   padding: 0.75rem;
+  border: 1px solid var(--bs-border-color);
   border-radius: 0.5rem;
-  background: #212529;
-  color: #f8f9fa;
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-body-color);
 }
 
-/* Mermaid flowchart visual editor */
-.flowchart-visual-builder {
-  padding: 0.85rem;
-  border-bottom: 1px solid #dee2e6;
-  background: #f8f9fa;
-}
-.flowchart-visual-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 18rem;
-  gap: 0.85rem;
-  align-items: stretch;
-}
-.flowchart-visual-canvas-wrap {
-  min-height: 520px;
-  border: 1px solid #ced4da;
-  border-radius: 0.65rem;
+/* Zoom and pan (diagram-viewport.js): the frame clips, the stage moves. */
+.midena-viewport {
+  position: relative;
   overflow: hidden;
-  background-color: #fff;
-  background-image:
-    linear-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(148, 163, 184, 0.16) 1px, transparent 1px);
-  background-size: 24px 24px;
 }
-.flowchart-visual-canvas {
-  width: 100%;
-  min-height: 520px;
-  display: block;
+.midena-viewport-drag {
+  cursor: grab;
   touch-action: none;
   user-select: none;
 }
-.flowchart-visual-node {
-  cursor: grab;
+/* A drawing a library moves itself still answers fingers here alone. */
+.midena-viewport-touch {
+  touch-action: none;
 }
-.flowchart-visual-node.dragging {
+.midena-viewport.is-panning {
   cursor: grabbing;
 }
-.flowchart-visual-node-shape {
-  fill: var(--midena-diagram-fill, #fff);
-  stroke: var(--midena-diagram-stroke, #2563eb);
-  stroke-width: var(--midena-diagram-border-width, 1.5px);
-  filter: drop-shadow(0 2px 3px rgba(15, 23, 42, 0.14));
+.midena-viewport:focus-visible {
+  outline: 2px solid var(--midena-paper-focus);
+  outline-offset: -2px;
 }
-.flowchart-visual-node.selected .flowchart-visual-node-shape {
-  stroke: var(--bs-primary, #6f42c1);
-  stroke-width: calc(var(--midena-diagram-border-width, 1.5px) + 1.4px);
+.midena-viewport-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
 }
-.flowchart-visual-node.pending-connect .flowchart-visual-node-shape,
-.flowchart-visual-node.connect-target .flowchart-visual-node-shape {
-  stroke: #198754;
-  stroke-width: calc(var(--midena-diagram-border-width, 1.5px) + 1.4px);
+.midena-viewport-stage > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none !important;
 }
-.flowchart-visual-node text {
-  fill: var(--midena-diagram-text, #111827);
-  font-family: var(--midena-diagram-font-family, Arial, sans-serif);
-  font-size: var(--midena-diagram-font-size, 14px);
-  pointer-events: none;
+.midena-viewport-tools {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 5;
+  cursor: default;
 }
-.flowchart-visual-connect-handle {
-  fill: #fff;
-  stroke: var(--bs-primary, #6f42c1);
-  stroke-width: 2px;
-  cursor: crosshair;
+.midena-viewport-readout {
+  min-width: 3.5rem;
+  font-variant-numeric: tabular-nums;
 }
-.flowchart-visual-node:hover .flowchart-visual-connect-handle,
-.flowchart-visual-node.selected .flowchart-visual-connect-handle {
-  fill: var(--bs-primary, #6f42c1);
+.sequence-preview.midena-viewport {
+  height: 72vh;
+  min-height: 20rem;
+  padding: 0;
+  overflow: hidden;
 }
-.flowchart-visual-connection-preview path {
-  fill: none;
-  stroke: #198754;
-  stroke-width: calc(var(--midena-diagram-connector-width, 1.8px) + 1px);
-  stroke-dasharray: 8 5;
-  pointer-events: none;
+.diagram-canvas.midena-viewport.sequence-embed-canvas {
+  height: var(--midena-canvas-min-height, 70vh);
 }
-.flowchart-visual-edge path {
-  fill: none;
-  stroke: var(--midena-diagram-connector, #64748b);
-  stroke-width: var(--midena-diagram-connector-width, 1.8px);
-  cursor: pointer;
+
+/* Canvas editor (pages/canvas-editor.js, maxGraph): palette, drawing and
+   properties side by side; the drawing's frame zooms as the other diagrams
+   do, and its grid follows the view. */
+.canvas-pane {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0.5rem;
 }
-.flowchart-visual-edge .flowchart-visual-edge-hit {
-  stroke: transparent;
-  stroke-width: 18px;
-  pointer-events: stroke;
+.canvas-layout {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr) 15rem;
+  gap: 0.5rem;
+  min-height: 20rem;
 }
-.flowchart-visual-edge.selected path:not(.flowchart-visual-edge-hit) {
-  stroke: var(--bs-primary, #6f42c1);
-  stroke-width: calc(var(--midena-diagram-connector-width, 1.8px) + 1.4px);
+.canvas-read-only .canvas-layout {
+  grid-template-columns: minmax(0, 1fr);
 }
-.flowchart-visual-edge text {
-  fill: var(--midena-diagram-text, #111827);
-  font-family: var(--midena-diagram-font-family, Arial, sans-serif);
-  font-size: 12px;
-  paint-order: stroke;
-  stroke: #fff;
-  stroke-width: 4px;
-  stroke-linejoin: round;
-  pointer-events: none;
-}
-.flowchart-visual-marquee {
-  fill: url(#flowchartVisualMarqueeHatch);
-  stroke: var(--bs-primary, #6f42c1);
-  stroke-width: 1.4px;
-  stroke-dasharray: 6 4;
-  pointer-events: none;
-}
-.flowchart-visual-marquee-hatch-line {
-  stroke: var(--bs-primary, #6f42c1);
-  stroke-width: 1px;
-  opacity: 0.35;
-}
-.flowchart-visual-properties {
-  min-height: 520px;
-}
-.flowchart-direction-input {
-  min-width: 9.5rem;
-}
-@media (max-width: 991.98px) {
-  .flowchart-visual-layout {
-    grid-template-columns: 1fr;
-  }
-  .flowchart-visual-properties {
-    min-height: 0;
-  }
-}
-.editor-collapsed .flowchart-visual-builder {
+.canvas-read-only .canvas-edit-only {
   display: none !important;
 }
+.canvas-palette {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  overflow-y: auto;
+}
+.canvas-palette-item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  text-align: left;
+  cursor: grab;
+}
+.canvas-frame {
+  position: relative;
+  min-height: 20rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.5rem;
+}
+.canvas-graph {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: grab;
+  background-color: var(--midena-paper);
+  background-image:
+    linear-gradient(var(--midena-paper-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--midena-paper-grid) 1px, transparent 1px);
+  background-size: 10px 10px;
+}
+.canvas-properties {
+  overflow-y: auto;
+}
+.editor-collapsed .canvas-pane .canvas-frame {
+  min-height: calc(100vh - 11rem);
+}
+@media (max-width: 991.98px) {
+  .canvas-layout {
+    grid-template-columns: 1fr;
+  }
+  .canvas-palette {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+/* maxGraph's own elements: the selection rectangle and the label editor. */
+div.mxRubberband {
+  position: absolute;
+  overflow: hidden;
+  border: 1px solid var(--bs-primary);
+  background: var(--bs-primary);
+}
+.mxCellEditor {
+  position: absolute;
+  display: inline-block;
+  overflow: visible;
+  border: 0;
+  min-width: 1px;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  outline: none;
+}
+.mxPlainTextEditor * {
+  padding: 0;
+  margin: 0;
+}
+
+/* The AI history's texts (what was sent to the AI provider and what came
+   back): wrapped at any character, and scrolled within a bound. */
+.ai-history-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 24rem;
+  overflow: auto;
+  font-size: 0.8125rem;
+}
+
+/* A template's preview on the Templates page: the drawing scaled into a
+   bounded box on the paper. */
+.template-preview {
+  height: 12rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.template-preview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+/* The diagram list's search box keeps a readable width beside the Filters
+   and layout buttons. */
+.diagram-search {
+  flex: 1 1 22rem;
+  min-width: 0;
+  max-width: 40rem;
+}
+
+/* A drawing in a bounded box on the paper: grid cards, Recently opened and
+   template cards. The image keeps its proportions; a diagram without a
+   drawing shows its type's icon. */
+.diagram-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 9rem;
+  padding: 0.5rem;
+  overflow: hidden;
+  border-bottom: var(--bs-border-width) solid var(--bs-border-color);
+}
+.diagram-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.diagram-thumb-empty {
+  font-size: 2rem;
+  color: var(--bs-secondary-color);
+}
+
+/* The grid of diagram cards. */
+.diagram-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr));
+  gap: 0.75rem;
+}
+.diagram-tile[draggable="true"] {
+  cursor: grab;
+}
+
+/* Recently opened: one row of small cards, scrolled sideways. */
+.recent-strip {
+  display: flex;
+  gap: 0.75rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+}
+.recent-card {
+  flex: 0 0 11rem;
+  color: var(--bs-body-color);
+}
+.recent-card .diagram-thumb {
+  height: 6rem;
+}
+.recent-card:hover {
+  border-color: var(--midena-focus-color);
+}
+
+/* The New diagram gallery and the first-run empty state: one card per type,
+   then the chosen type's templates. */
+.type-cards,
+.template-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(12rem, 100%), 1fr));
+  gap: 0.75rem;
+}
+.type-card {
+  border: var(--bs-border-width) solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+  background: var(--bs-body-bg);
+  padding: 0.75rem;
+}
+.type-card-icon {
+  display: block;
+  font-size: 1.5rem;
+  color: var(--midena-accent-text);
+  margin-bottom: 0.25rem;
+}
+.template-card {
+  padding: 0;
+  overflow: hidden;
+  color: var(--bs-body-color);
+}
+.type-card:hover,
+.template-card:hover {
+  border-color: var(--midena-focus-color);
+}
+.diagram-empty {
+  gap: 0.25rem;
+}
+
+/* == Source editing (split view, source editor, inline errors) == */
+
+/* The source beside its preview, a splitter between them (pages/
+   diagram-source.js sets --source-split); stacked below the lg
+   breakpoint. */
+.diagram-card .sequence-pane.source-split {
+  --source-split: 40%;
+  display: grid;
+  grid-template-columns: minmax(0, var(--source-split)) 0.5rem minmax(0, 1fr);
+  grid-template-rows: max(28rem, calc(100vh - 11rem));
+  min-height: 0;
+}
+.source-split-source {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0.5rem;
+}
+.diagram-card .source-split .sequence-source-panel {
+  border-bottom: 0;
+  border-right: 1px solid var(--bs-border-color);
+  background: var(--bs-tertiary-bg);
+}
+.source-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  margin-bottom: 0.5rem;
+}
+.source-snippet-menu {
+  max-height: 24rem;
+  min-width: 18rem;
+  overflow-y: auto;
+}
+.source-snippet-menu .dropdown-item {
+  white-space: normal;
+}
+.source-help {
+  max-height: 14rem;
+  overflow: auto;
+  margin-bottom: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+  background: var(--bs-body-bg);
+}
+.source-editor-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.source-editor-body > .source-editor {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+/* Without CodeMirror the text area is the editor, filling the column. */
+.source-editor-body > .sequence-source {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 10rem;
+  overflow: auto;
+  resize: none;
+}
+
+/* The source editor (CodeMirror), in the design system's colours. */
+.source-editor .cm-editor {
+  height: 100%;
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+  background: var(--bs-body-bg);
+  color: var(--bs-body-color);
+  font-size: 0.875rem;
+}
+.source-editor .cm-editor.cm-focused {
+  outline: 2px solid var(--midena-focus-color);
+  outline-offset: -1px;
+}
+/* CodeMirror's own theme is drawn for a light page: its caret, selection,
+   search matches and tooltips take the page's colours instead. */
+.source-editor .cm-editor .cm-content {
+  caret-color: var(--bs-body-color);
+}
+.source-editor .cm-editor .cm-cursor,
+.source-editor .cm-editor .cm-dropCursor {
+  border-left-color: var(--bs-body-color);
+}
+.source-editor .cm-editor .cm-selectionBackground,
+.source-editor
+  .cm-editor.cm-focused
+  > .cm-scroller
+  > .cm-selectionLayer
+  .cm-selectionBackground,
+.source-editor .cm-editor .cm-content ::selection {
+  background: rgba(var(--bs-primary-rgb), 0.3);
+}
+[data-bs-theme="dark"] .source-editor .cm-editor .cm-selectionBackground,
+[data-bs-theme="dark"]
+  .source-editor
+  .cm-editor.cm-focused
+  > .cm-scroller
+  > .cm-selectionLayer
+  .cm-selectionBackground,
+[data-bs-theme="dark"] .source-editor .cm-editor .cm-content ::selection {
+  background: color-mix(in srgb, var(--bs-link-color) 35%, transparent);
+}
+.source-editor .cm-editor .cm-searchMatch {
+  background: var(--bs-warning-bg-subtle);
+  outline: 1px solid var(--bs-warning-border-subtle);
+}
+.source-editor .cm-editor .cm-searchMatch-selected {
+  background: var(--bs-warning-border-subtle);
+}
+.source-editor .cm-editor .cm-tooltip {
+  border: 1px solid var(--bs-border-color);
+  background: var(--bs-secondary-bg);
+  color: var(--bs-body-color);
+}
+.source-editor .cm-editor .cm-tooltip-autocomplete ul li[aria-selected] {
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-body-color);
+  box-shadow: inset 3px 0 0 var(--midena-focus-color);
+}
+.source-editor .cm-scroller {
+  font-family: var(--bs-font-monospace);
+  line-height: 1.5;
+}
+.source-editor .cm-gutters {
+  border-right: 1px solid var(--bs-border-color);
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-secondary-color);
+}
+.source-editor .cm-activeLine {
+  background: rgba(var(--bs-emphasis-color-rgb), 0.04);
+}
+.source-editor .cm-activeLineGutter {
+  background: rgba(var(--bs-primary-rgb), 0.12);
+  color: var(--bs-body-color);
+}
+.source-editor .cm-matchingBracket {
+  background: rgba(var(--bs-primary-rgb), 0.18);
+  outline: 1px solid rgba(var(--bs-primary-rgb), 0.45);
+}
+.source-editor .cm-panels {
+  border-color: var(--bs-border-color);
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-body-color);
+}
+.source-editor .cm-panel.cm-search input,
+.source-editor .cm-panel.cm-search button {
+  font: inherit;
+}
+.source-editor .tok-keyword {
+  color: var(--midena-accent-text);
+  font-weight: 600;
+}
+.source-editor .tok-operator {
+  color: var(--bs-danger-text-emphasis);
+  font-weight: 600;
+}
+.source-editor .tok-string {
+  color: var(--bs-success-text-emphasis);
+}
+.source-editor .tok-comment {
+  color: var(--bs-secondary-color);
+  font-style: italic;
+}
+.source-editor .tok-atom,
+.source-editor .tok-meta {
+  color: var(--bs-info-text-emphasis);
+}
+.source-editor .tok-punctuation {
+  color: var(--bs-secondary-color);
+}
+
+/* Problems under the editor; each names its line. */
+.source-status {
+  margin-top: 0.375rem;
+  line-height: 1.45;
+}
+.source-status-row {
+  overflow-wrap: anywhere;
+}
+.source-status-line {
+  font-size: inherit;
+  vertical-align: baseline;
+}
+
+/* The splitter: drag it, or focus it and use the arrow keys. */
+.source-splitter {
+  grid-column: 2;
+  grid-row: 1;
+  position: relative;
+  background: var(--bs-tertiary-bg);
+  cursor: col-resize;
+  touch-action: none;
+}
+.source-splitter::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2px;
+  height: 2.5rem;
+  border-radius: 1px;
+  background: var(--bs-border-color);
+  transform: translate(-50%, -50%);
+}
+.source-splitter:hover::after,
+.source-splitter:focus-visible::after,
+.source-resizing .source-splitter::after {
+  height: 4rem;
+  background: var(--midena-focus-color);
+}
+.source-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* The preview, and what is said over it. */
+.source-split-preview {
+  grid-column: 3;
+  grid-row: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.source-split-preview > .sequence-preview,
+.source-split-preview > .sequence-preview.midena-viewport {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+.source-preview-bar {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+.source-preview-bar > * {
+  pointer-events: auto;
+}
+.source-stale-badge {
+  border: 1px solid var(--bs-warning-border-subtle);
+  background: var(--bs-warning-bg-subtle);
+  color: var(--bs-warning-text-emphasis);
+  font-weight: 500;
+}
+.source-preview-stale .source-split-preview .midena-viewport-stage {
+  opacity: 0.45;
+  filter: grayscale(0.6);
+}
+.sequence-preview .source-cursor-target {
+  filter: drop-shadow(0 0 2px var(--bs-primary))
+    drop-shadow(0 0 4px rgba(var(--bs-primary-rgb), 0.6));
+}
+.source-label-editor {
+  position: absolute;
+  z-index: 7;
+  min-width: 10rem;
+  box-shadow: var(--bs-box-shadow);
+}
+
+/* A flowchart edited on its drawing (pages/diagram-flowchart-edit.js). */
+.sequence-preview .flowchart-edit-selected {
+  filter: drop-shadow(0 0 2px var(--bs-primary))
+    drop-shadow(0 0 6px rgba(var(--bs-primary-rgb), 0.75));
+}
+.flowchart-connecting .node {
+  cursor: crosshair;
+}
+.flowchart-edit-toolbar {
+  position: absolute;
+  z-index: 7;
+  background: var(--bs-body-bg);
+  border-radius: var(--bs-border-radius);
+  box-shadow: var(--bs-box-shadow);
+}
+.flowchart-edit-toolbar .dropdown-menu {
+  top: 100%;
+  left: 0;
+}
+.flowchart-edit-status {
+  max-width: 28rem;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+  background: var(--bs-body-bg);
+  color: var(--bs-secondary-color);
+}
+.flowchart-edit-status:empty,
+.editor-collapsed .flowchart-edit-toolbar {
+  display: none;
+}
+
+/* The source hidden, or the editor collapsed: the preview alone. */
+.diagram-card .sequence-pane.source-split.source-hidden,
+.editor-collapsed .diagram-card .sequence-pane.source-split {
+  grid-template-columns: minmax(0, 1fr);
+}
+.source-split.source-hidden > .source-split-source,
+.source-split.source-hidden > .source-splitter,
+.editor-collapsed .source-split > .source-splitter,
+.editor-collapsed .source-preview-bar > button {
+  display: none;
+}
+.source-split.source-hidden > .source-split-preview,
+.editor-collapsed .source-split > .source-split-preview {
+  grid-column: 1;
+}
+
+@media (max-width: 991.98px) {
+  .diagram-card .sequence-pane.source-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 60vh;
+  }
+  .diagram-card .source-split .sequence-source-panel {
+    border-right: 0;
+    border-bottom: 1px solid var(--bs-border-color);
+  }
+  .source-split > .source-splitter {
+    display: none;
+  }
+  .source-split-source .source-editor-body {
+    flex: none;
+    height: 18rem;
+  }
+  .source-split > .source-split-preview {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .source-split.source-hidden > .source-split-preview {
+    grid-row: 1 / span 2;
+  }
+}
+
+/* == end source editing == */
+
+/* == Editor shell (header, inspector, share, versions, export, shortcuts) == */
+
+/* The header: the title renames in place for those who may change it. */
+.editor-header-title {
+  min-width: 0;
+  flex: 1 1 20rem;
+}
+.editor-title {
+  overflow-wrap: anywhere;
+}
+.editor-title-editable {
+  cursor: text;
+  border-radius: var(--bs-border-radius-sm);
+  padding: 0 0.25rem;
+  margin-left: -0.25rem;
+}
+.editor-title-editable:hover {
+  background: var(--bs-tertiary-bg);
+}
+
+.editor-title-input {
+  font-size: calc(1.3rem + 0.6vw);
+  font-weight: 500;
+  line-height: 1.2;
+  max-width: 40rem;
+  padding: 0 0.25rem;
+  margin-left: -0.25rem;
+}
+@media (min-width: 1200px) {
+  .editor-title-input {
+    font-size: 1.75rem;
+  }
+}
+.editor-actions .dropdown-item kbd {
+  font-size: 0.75em;
+}
+#toggleSidebarBtn.active {
+  background: var(--bs-secondary-bg);
+  color: var(--bs-emphasis-color);
+}
+
+/* The inspector: tabs over one pane at a time, scrolling within itself. */
+.inspector-card {
+  position: sticky;
+  top: 1rem;
+}
+.inspector-tabs {
+  flex-wrap: nowrap;
+}
+.inspector-tabs .nav-link {
+  padding: 0.4rem 0.6rem;
+  white-space: nowrap;
+}
+.inspector-badge {
+  font-size: 0.7em;
+  vertical-align: 0.1em;
+}
+.inspector-pane {
+  max-height: calc(100vh - 12rem);
+  overflow: auto;
+}
+
+.comment-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.comment-resolved {
+  opacity: 0.75;
+}
+
+/* A version shown read-only in place of the editor. */
+.diagram-card.version-viewing
+  > :not(#versionView):not(.diagram-chrome-header):not(.diagram-chrome-footer) {
+  display: none !important;
+}
+.diagram-card.version-viewing {
+  height: auto;
+  min-height: 0;
+}
+#diagramWorkspace.version-viewing #bpmnToolbar {
+  display: none !important;
+}
+.version-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+}
+.version-view-banner {
+  border-radius: 0;
+  border-width: 0 0 var(--bs-border-width);
+}
+.version-view-drawing {
+  position: relative;
+  height: 65vh;
+  min-height: 22rem;
+  overflow: hidden;
+}
+.version-source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 60vh;
+  overflow: auto;
+}
+.version-diff {
+  padding: 0.75rem;
+}
+.version-diff-lines {
+  max-height: 65vh;
+  overflow: auto;
+  border: var(--bs-border-width) solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+}
+.diff-line {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0 0.5rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.diff-sign {
+  flex: 0 0 1ch;
+  user-select: none;
+}
+.diff-add {
+  background: var(--bs-success-bg-subtle);
+  color: var(--bs-success-text-emphasis);
+}
+.diff-del {
+  background: var(--bs-danger-bg-subtle);
+  color: var(--bs-danger-text-emphasis);
+}
+.diff-fold {
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-secondary-color);
+  font-style: italic;
+}
+
+/* The Share dialog. */
+.share-section + .share-section {
+  border-top: var(--bs-border-width) solid var(--bs-border-color);
+  margin-top: 1rem;
+  padding-top: 1rem;
+}
+.share-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.5rem;
+  align-items: center;
+}
+.share-notify {
+  grid-column: 1 / -1;
+}
+.access-choice .form-text {
+  margin-bottom: 0.25rem;
+}
+
+/* The keyboard shortcuts sheet. */
+.shortcut-sheet {
+  columns: 2 20rem;
+  column-gap: 2rem;
+}
+.shortcut-group {
+  break-inside: avoid;
+}
+.shortcut-keys {
+  white-space: nowrap;
+  width: 1%;
+}
+.shortcut-sheet kbd {
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-body-color);
+  border: var(--bs-border-width) solid var(--bs-border-color);
+  box-shadow: inset 0 -1px 0 var(--bs-border-color);
+}
+.shortcut-plus {
+  margin: 0 0.15rem;
+  color: var(--bs-secondary-color);
+}
+
+/* == end editor shell == */
+
+/* == Focus, motion and narrow screens == */
+
+/* Custom controls show where the keyboard is, in the focus colour: on the
+   page's surfaces the link colour, on the paper the accent. */
+.type-card:focus-visible,
+.template-card:focus-visible,
+.recent-card:focus-visible,
+.inspector-tabs .nav-link:focus-visible,
+.nav-tabs .nav-link:focus-visible,
+.source-splitter:focus-visible,
+.canvas-palette-item:focus-visible,
+.editor-title-editable:focus-visible,
+.inspector-pane:focus-visible,
+.editor-inspector-close:focus-visible {
+  outline: 2px solid var(--midena-focus-color);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+.source-splitter:focus-visible,
+.inspector-pane:focus-visible {
+  outline-offset: -2px;
+}
+/* A grid card is reached through its title link: the whole card shows it. */
+.diagram-tile:focus-within {
+  outline: 2px solid var(--midena-focus-color);
+  outline-offset: 2px;
+}
+.diagram-tile a:focus-visible {
+  outline: 0;
+  text-decoration: underline;
+}
+.version-view-drawing:focus-visible,
+.canvas-frame:focus-within {
+  outline: 2px solid var(--midena-paper-focus);
+  outline-offset: -2px;
+}
+
+/* Animation MIDENA adds (a comment's flash, Bootstrap's fades and slides)
+   is cut short for those who ask for less motion, and nothing scrolls
+   smoothly; app.js's scrollBehaviour() does the same for scripts. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Below the md breakpoint the diagram page reads first (pages/diagram.js
+   sets .compact-view): the drawing takes the width, the header's actions
+   wait in its "⋯" menu, and the inspector slides over the page. */
+.compact-note .btn {
+  white-space: nowrap;
+}
+@media (max-width: 767.98px) {
+  .editor-collapsed .sequence-pane,
+  .diagram-card.sequence-diagram-card .sequence-pane,
+  .diagram-card.flowchart-diagram-card .sequence-pane {
+    min-height: 0;
+  }
+  .canvas-layout,
+  .canvas-frame {
+    min-height: 16rem;
+  }
+  .editor-collapsed .canvas-pane .canvas-frame {
+    min-height: 60vh;
+  }
+  .editor-inspector:not(.d-none) {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1045;
+    width: min(24rem, 92vw);
+    padding: 0;
+    overflow-y: auto;
+    background: var(--bs-body-bg);
+    box-shadow: var(--bs-box-shadow-lg);
+  }
+  .editor-inspector .inspector-card {
+    position: static;
+    min-height: 100%;
+    border-radius: 0;
+  }
+  .editor-inspector .inspector-tabs {
+    overflow-x: auto;
+  }
+  .editor-inspector .inspector-pane {
+    max-height: none;
+  }
+  .editor-title-input {
+    font-size: 1.25rem;
+  }
+}
+
+/* == end focus, motion and narrow screens == */

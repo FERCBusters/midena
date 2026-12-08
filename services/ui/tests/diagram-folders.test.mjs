@@ -55,6 +55,8 @@ function world(options = {}) {
       ],
     ),
     refuse: { ...options.refuse },
+    aiStatus: options.aiStatus || { enabled: false, allowed: false },
+    templates: structuredClone(options.templates || []),
   };
 }
 
@@ -115,22 +117,42 @@ function fixture(w) {
     }
     if (path === "/api/v1/tags" || path === "/api/v1/diagram-tags")
       return [200, { items: [] }];
+    if (path === "/api/v1/diagram-ai/status") return [200, w.aiStatus];
+    if (path === "/api/v1/templates" && method === "GET") {
+      const items = w.templates.filter(
+        (t) => t.diagram_type === query.get("diagram_type"),
+      );
+      return [200, { total: items.length, limit: 200, offset: 0, items }];
+    }
+    if (path === "/api/v1/diagrams" && method === "POST") {
+      w.created = body;
+      return [201, { ...diagram(D1, body.name, null), uuid: D1 }];
+    }
     return undefined;
   };
 }
 
 async function diagrams(t, options = {}) {
   const w = world(options);
-  const page = await appPage(t, "index.html", ["pages/index.js"], {
-    me: options.me,
-    query: options.query,
-    setup: (window) => {
-      window.localStorage.clear();
-      if (options.hidden)
-        window.localStorage.setItem("midena.index.folders", "hidden");
+  const page = await appPage(
+    t,
+    "index.html",
+    [
+      "rendered-diagram-interactions.js",
+      "pages/canvas-model.js",
+      "pages/index.js",
+    ],
+    {
+      me: options.me,
+      query: options.query,
+      setup: (window) => {
+        window.localStorage.clear();
+        if (options.hidden)
+          window.localStorage.setItem("midena.index.folders", "hidden");
+      },
+      api: fixture(w),
     },
-    api: fixture(w),
-  });
+  );
   const item = (key) =>
     page.doc.querySelector(`#folderPanel [data-folder-key="${key}"]`);
   const row = (key) => item(key).querySelector(":scope > .mosp-folder-row");
@@ -551,4 +573,174 @@ test("folder choices list each folder once under its parents, whatever the paren
   assert.equal(select.value, ARC);
   fillFolderSelect(select, list.slice(0, 1));
   assert.equal(select.value, "");
+});
+
+test("the new-diagram dialog offers AI only to accounts that may use it", async (t) => {
+  const askAi = (p) => p.$("newDiagramAskAiBtn").classList.contains("d-none");
+  const off = await diagrams(t);
+  await off.wait();
+  assert.equal(askAi(off), true);
+
+  const refused = await diagrams(t, {
+    aiStatus: { enabled: true, allowed: false, model: "m" },
+  });
+  await refused.wait();
+  assert.equal(askAi(refused), true);
+  refused.$("diagramType").value = "flowchart";
+  refused.$("diagramType").dispatchEvent(new refused.window.Event("change"));
+  await refused.wait();
+  assert.match(
+    refused.$("newDiagramAiConfigWarning").textContent,
+    /diagram\.ai permission/,
+  );
+  assert.equal(refused.$("newDiagramSendAiPromptBtn").disabled, true);
+
+  const allowed = await diagrams(t, {
+    aiStatus: { enabled: true, allowed: true, model: "m" },
+  });
+  await allowed.wait();
+  assert.equal(askAi(allowed), false);
+});
+
+test("visibility reads as who can see the diagram, and API access is opt-in", async (t) => {
+  const p = await diagrams(t, {
+    diagrams: [
+      diagram(D1, "Mine", null, { visibility: "private" }),
+      diagram(D2, "Team", null, { visibility: "internal" }),
+      diagram(D3, "Open", null, { visibility: "public" }),
+    ],
+  });
+  await p.wait();
+  assert.deepEqual(
+    p.texts("#diagramRows .badge").filter((x) => x !== "BPMN"),
+    [
+      "Only me and people I share with",
+      "Shared internally",
+      "Public link and embed",
+    ],
+  );
+  assert.match(
+    p.$("diagramForm").textContent,
+    /Administrators can always see every diagram/,
+  );
+  assert.equal(p.$("diagramApiAccess").checked, false);
+  p.$("diagramName").value = "Policy flow";
+  p.$("diagramApiAccess").checked = true;
+  p.$("diagramForm").dispatchEvent(
+    new p.window.Event("submit", { cancelable: true }),
+  );
+  await p.wait();
+  assert.equal(p.w.created.name, "Policy flow");
+  assert.equal(p.w.created.api_access, true);
+  assert.equal(p.w.created.visibility, "private");
+});
+
+const TEMPLATES = [
+  {
+    id: "6d1f0a52-3c1e-4f43-9a51-0b5e2f7c0a01",
+    name: `${hostile}Approval flow`,
+    description: "Approve or reject",
+    diagram_type: "flowchart",
+  },
+  {
+    id: "6d1f0a52-3c1e-4f43-9a51-0b5e2f7c0a03",
+    name: "Simple process",
+    description: null,
+    diagram_type: "bpmn",
+  },
+];
+
+// The "Start from" tests choose a type as a person does (this file's
+// `choose` answers the folder dialog).
+async function pick(p, id, value) {
+  p.$(id).value = value;
+  p.$(id).dispatchEvent(new p.window.Event("change", { bubbles: true }));
+  await p.wait();
+}
+
+test("a new diagram starts from a template of its type, sent by its id", async (t) => {
+  const p = await diagrams(t, { templates: TEMPLATES });
+  await p.click("newDiagramBtn");
+  const choices = () =>
+    [...p.$("diagramTemplate").options].map((o) => [o.value, o.textContent]);
+  // Flowchart first, never BPMN by default: Blank, then its templates.
+  assert.equal(p.$("diagramType").value, "flowchart");
+  assert.deepEqual(choices(), [
+    ["", "Blank"],
+    ["6d1f0a52-3c1e-4f43-9a51-0b5e2f7c0a01", `${hostile}Approval flow`],
+  ]);
+  // A hostile name is an option's text, never markup.
+  assert.equal(p.doc.querySelector("#diagramTemplate img"), null);
+  assert.equal(p.$("diagramTemplate").options[1].title, "Approve or reject");
+  await pick(p, "diagramType", "bpmn");
+  assert.deepEqual(choices(), [
+    ["", "Blank"],
+    ["6d1f0a52-3c1e-4f43-9a51-0b5e2f7c0a03", "Simple process"],
+  ]);
+  // Each type's list is asked for once.
+  await pick(p, "diagramType", "flowchart");
+  assert.deepEqual(
+    p.asked().filter((r) => r.startsWith("GET /api/v1/templates")),
+    [
+      "GET /api/v1/templates?diagram_type=flowchart",
+      "GET /api/v1/templates?diagram_type=bpmn",
+    ],
+  );
+
+  p.$("diagramName").value = "Expenses";
+  p.$("diagramTemplate").value = "6d1f0a52-3c1e-4f43-9a51-0b5e2f7c0a01";
+  p.$("diagramFolder").value = OPS;
+  p.$("diagramForm").dispatchEvent(
+    new p.window.Event("submit", { cancelable: true }),
+  );
+  await p.wait();
+  const sent = JSON.parse(JSON.stringify(p.w.created));
+  assert.equal(sent.template_id, "6d1f0a52-3c1e-4f43-9a51-0b5e2f7c0a01");
+  assert.equal(sent.diagram_type, "flowchart");
+  // Folders are named by UUID.
+  assert.equal(sent.folder_id, OPS);
+  for (const field of ["flowchart_text", "bpmn_xml", "sequence_text"])
+    assert.equal(field in sent, false, field);
+});
+
+test("a template and imported code are not sent together", async (t) => {
+  const p = await diagrams(t, { templates: TEMPLATES });
+  await p.click("newDiagramBtn");
+  await pick(p, "diagramType", "flowchart");
+  p.$("diagramName").value = "Expenses";
+  p.$("diagramTemplate").value = "6d1f0a52-3c1e-4f43-9a51-0b5e2f7c0a01";
+  p.$("diagramImportCode").value = "flowchart LR\n  A-->B";
+  p.$("diagramForm").dispatchEvent(
+    new p.window.Event("submit", { cancelable: true }),
+  );
+  await p.wait();
+  assert.equal(p.w.created, undefined);
+  assert.match(p.toasts().slice(-1)[0][1], /Choose Blank to import code/);
+
+  // Blank with imported code sends the code, and no template.
+  p.$("diagramTemplate").value = "";
+  p.$("diagramForm").dispatchEvent(
+    new p.window.Event("submit", { cancelable: true }),
+  );
+  await p.wait();
+  const sent = JSON.parse(JSON.stringify(p.w.created));
+  assert.equal(sent.flowchart_text, "flowchart LR\n  A-->B");
+  assert.equal("template_id" in sent, false);
+  assert.equal(sent.folder_id, null);
+});
+
+test("templates that cannot be listed leave Blank and say why", async (t) => {
+  const p = await diagrams(t, {
+    refuse: { "GET /api/v1/templates": [500, "Templates are unavailable"] },
+  });
+  await p.click("newDiagramBtn");
+  assert.deepEqual(
+    [...p.$("diagramTemplate").options].map((o) => o.textContent),
+    ["Blank"],
+  );
+  assert.deepEqual(p.toasts().slice(-1), [
+    ["danger", "Templates are unavailable"],
+  ]);
+  await pick(p, "diagramType", "sequence");
+  assert.equal(p.toasts().length, 2);
 });

@@ -9,6 +9,11 @@ from mosp.security.urls import external_url
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from app.api.deps import DB_INT_MAX
+from app.core.diagram_types import (
+    AI_DIAGRAM_TYPES,
+    AI_TYPE_ERROR,
+    normalise_diagram_type,
+)
 
 DbIdItem = Annotated[StrictInt, Field(ge=1, le=DB_INT_MAX)]
 
@@ -153,28 +158,8 @@ def _clean_tags(values: list[str] | None) -> list[str]:
     return out
 
 
-def _normalise_diagram_type(value: str | None) -> str:
-    raw = str(value or "bpmn").strip().lower()
-    aliases = {
-        "bpmn": "bpmn",
-        "bpmn-js": "bpmn",
-        "sequence": "sequence",
-        "web-sequence": "sequence",
-        "web_sequence": "sequence",
-        "websequencediagram": "sequence",
-        "websequencediagrams": "sequence",
-        "wsd": "sequence",
-        "flowchart": "flowchart",
-        "flow": "flowchart",
-        "mermaid-flowchart": "flowchart",
-        "mermaid_flowchart": "flowchart",
-    }
-    if raw not in aliases:
-        raise ValueError("diagram_type must be bpmn, sequence, or flowchart")
-    return aliases[raw]
-
-
-def _normalise_visibility(value: str | None) -> str:
+def normalise_visibility(value: str | None) -> str:
+    """The stored visibility a request names: the one home of its aliases."""
     if value is None:
         return "private"
     raw = str(value or "private").strip().lower().replace("-", "_")
@@ -273,6 +258,7 @@ class DiagramCreatePayload(BaseModel):
     description: str | None = Field(default=None, max_length=8000)
     folder_id: uuid.UUID | None = None
     visibility: str = "private"
+    api_access: bool = False
     tags: list[str] = Field(default_factory=list)
     diagram_type: str = "bpmn"
     bpmn_xml: str | None = Field(default=None, max_length=MAX_SOURCE_CHARS)
@@ -282,6 +268,9 @@ class DiagramCreatePayload(BaseModel):
     svg_xml: str | None = Field(default=None, max_length=MAX_SVG_CHARS)
     header_text: str | None = Field(default=None, max_length=4000)
     footer_text: str | None = Field(default=None, max_length=4000)
+    # Version 1 copies this template's type, source and preview; no source
+    # field may be given with it.
+    template_id: uuid.UUID | None = None
 
     @field_validator("tags", mode="before")
     @classmethod
@@ -295,12 +284,12 @@ class DiagramCreatePayload(BaseModel):
     @field_validator("diagram_type", mode="before")
     @classmethod
     def _normalise_type(cls, v):
-        return _normalise_diagram_type(v)
+        return normalise_diagram_type(v)
 
     @field_validator("visibility", mode="before")
     @classmethod
     def _normalise_visibility_value(cls, v):
-        return _normalise_visibility(v)
+        return normalise_visibility(v)
 
 
 class DiagramUpdatePayload(BaseModel):
@@ -308,6 +297,7 @@ class DiagramUpdatePayload(BaseModel):
     description: str | None = Field(default=None, max_length=8000)
     folder_id: uuid.UUID | None = None
     visibility: str | None = None
+    api_access: bool | None = None
     tags: list[str] | None = None
     header_text: str | None = Field(default=None, max_length=4000)
     footer_text: str | None = Field(default=None, max_length=4000)
@@ -324,7 +314,7 @@ class DiagramUpdatePayload(BaseModel):
     @field_validator("visibility", mode="before")
     @classmethod
     def _normalise_visibility_value(cls, v):
-        return _normalise_visibility(v)
+        return normalise_visibility(v)
 
 
 class DiagramSavePayload(BaseModel):
@@ -335,11 +325,69 @@ class DiagramSavePayload(BaseModel):
     source_text: str | None = Field(default=None, max_length=MAX_SOURCE_CHARS)
     svg_xml: str | None = Field(default=None, max_length=MAX_SVG_CHARS)
     change_summary: str | None = Field(default=None, max_length=4000)
+    # The version the editor's content descends from. A save naming any
+    # other than the current version is refused (409), so one editor does
+    # not silently overwrite another's work. Optional for older clients.
+    base_version_number: DbIdItem | None = None
 
     @field_validator("diagram_type", mode="before")
     @classmethod
     def _normalise_type(cls, v):
-        return _normalise_diagram_type(v) if v is not None else None
+        return normalise_diagram_type(v) if v is not None else None
+
+
+class DiagramDraftPayload(BaseModel):
+    """One autosave of the editor's content: its type, its source and the
+    version it descends from. No SVG: a draft is not drawn until it is saved
+    as a version."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    diagram_type: str
+    source_text: str = Field(min_length=1, max_length=MAX_SOURCE_CHARS)
+    base_version_number: DbIdItem
+
+    @field_validator("diagram_type", mode="before")
+    @classmethod
+    def _normalise_type(cls, v):
+        return normalise_diagram_type(v)
+
+
+# Template names appear in lists and menus.
+MAX_TEMPLATE_NAME_CHARS = 120
+MAX_TEMPLATE_DESCRIPTION_CHARS = 4000
+
+
+class TemplateCreatePayload(BaseModel):
+    """A new template: either a copy of a readable diagram's current version
+    (``diagram_ref``) or source of one type (``diagram_type`` and
+    ``source_text``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=MAX_TEMPLATE_NAME_CHARS)
+    description: str | None = Field(
+        default=None, max_length=MAX_TEMPLATE_DESCRIPTION_CHARS
+    )
+    diagram_ref: str | None = Field(default=None, max_length=64)
+    diagram_type: str | None = None
+    source_text: str | None = Field(default=None, max_length=MAX_SOURCE_CHARS)
+
+    @field_validator("diagram_type", mode="before")
+    @classmethod
+    def _normalise_type(cls, v):
+        return normalise_diagram_type(v) if v is not None else None
+
+
+class TemplateUpdatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(
+        default=None, min_length=1, max_length=MAX_TEMPLATE_NAME_CHARS
+    )
+    description: str | None = Field(
+        default=None, max_length=MAX_TEMPLATE_DESCRIPTION_CHARS
+    )
 
 
 class DiagramAIMessagePayload(BaseModel):
@@ -365,11 +413,9 @@ class DiagramAIGeneratePayload(BaseModel):
     @field_validator("diagram_type", mode="before")
     @classmethod
     def _normalise_type(cls, v):
-        value = _normalise_diagram_type(v)
-        if value == "bpmn":
-            raise ValueError(
-                "AI generation is available for sequence diagrams and flowcharts"
-            )
+        value = normalise_diagram_type(v)
+        if value not in AI_DIAGRAM_TYPES:
+            raise ValueError(AI_TYPE_ERROR)
         return value
 
     @field_validator("messages")
@@ -378,6 +424,12 @@ class DiagramAIGeneratePayload(BaseModel):
         if len(v or []) > 16:
             raise ValueError("AI chat history is limited to 16 messages")
         return v or []
+
+
+class AiHistoryRetentionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Required; None keeps AI requests until their owner deletes them.
+    retention_days: int | None = Field(strict=True, ge=1, le=3650)
 
 
 class DiagramLockPayload(BaseModel):

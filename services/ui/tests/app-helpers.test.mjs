@@ -72,10 +72,11 @@ test("csvCell quotes cells and neutralises formula prefixes", () => {
   assert.equal(cell("a=b"), '"a=b"');
 });
 
-test("start pages offer Diagrams, Folders and Tags, never another page", () => {
+test("start pages offer Diagrams, Folders, Templates and Tags, never another page", () => {
   const values = MIDENA.ALLOWED_START_PAGES.map((p) => p.value);
   assert.equal(values[0], "/index.html");
   assert.ok(values.includes("/folders.html"));
+  assert.ok(values.includes("/templates.html"));
   assert.ok(values.includes("/tags.html"));
   for (const retired of [
     "/manifests.html",

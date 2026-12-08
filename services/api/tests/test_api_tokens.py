@@ -52,8 +52,10 @@ def test_a_token_lists_and_opens_diagrams_with_its_accounts_visibility(client):
     admin, _ = auth_client(role="admin")
     author, _ = auth_client(role="contributor")
     _, reader = auth_client(role="viewer")
-    internal = make_flowchart(author, "Access review", visibility="internal")
-    hidden = make_diagram(author, "Board only", visibility="private")
+    internal = make_flowchart(
+        author, "Access review", visibility="internal", api_access=True
+    )
+    hidden = make_diagram(author, "Board only", visibility="private", api_access=True)
     token = _issue(admin, reader.id)
     assert token.startswith("midena_at_")
     machine = _machine()
@@ -72,6 +74,70 @@ def test_a_token_lists_and_opens_diagrams_with_its_accounts_visibility(client):
     assert machine.get(path, headers=_bearer(token)).status_code == 404
     share(author, hidden["uuid"], reader.username)
     assert machine.get(path, headers=_bearer(token)).status_code == 200
+
+
+def _token_reaches(machine, token, diagram) -> dict[str, bool]:
+    """Whether each route an API token may call shows ``diagram``. Keyed by
+    route, so a route added to TOKEN_READS without a check here fails."""
+    headers = _bearer(token)
+    listed = ok(machine.get("/v1/diagrams", headers=headers))["items"]
+    opened = machine.get(f"/v1/diagrams/{diagram['uuid']}", headers=headers)
+    assert opened.status_code in (200, 404)
+    return {
+        "/v1/diagrams": diagram["uuid"] in [item["uuid"] for item in listed],
+        "/v1/diagrams/{diagram_ref}": opened.status_code == 200,
+    }
+
+
+def test_a_token_reads_only_diagrams_whose_owner_allowed_api_access(client):
+    """A token for an account that reads every diagram (an administrator's,
+    say) still reaches only the diagrams opted in to API access: a private
+    diagram attached in another application would otherwise be shown there
+    to people MIDENA would not show it to."""
+    admin, admin_user = auth_client(role="admin")
+    author, _ = auth_client(role="contributor")
+    token = _issue(admin, admin_user.id)
+    machine = _machine()
+    for visibility in ("private", "internal", "public"):
+        diagram = make_flowchart(author, f"Plan {visibility}", visibility=visibility)
+        assert diagram["api_access"] is False
+        # The browser session still reads it; the token does not, anywhere.
+        assert ok(admin.get(f"/v1/diagrams/{diagram['uuid']}"))["uuid"]
+        reaches = _token_reaches(machine, token, diagram)
+        assert set(reaches) == set(MIDENA_POLICY.token_reads.routes["GET"])
+        assert reaches == dict.fromkeys(reaches, False), visibility
+        allowed = author.patch(
+            f"/v1/diagrams/{diagram['uuid']}",
+            json={"api_access": True},
+            headers=csrf(author),
+        )
+        assert ok(allowed)["api_access"] is True
+        reaches = _token_reaches(machine, token, diagram)
+        assert reaches == dict.fromkeys(reaches, True), visibility
+
+
+def test_only_the_author_or_an_administrator_allows_api_access(client):
+    author, _ = auth_client(role="contributor")
+    editor, editor_user = auth_client(role="contributor")
+    diagram = make_flowchart(author, "Shared plan", visibility="private")
+    share(author, diagram["uuid"], editor_user.username, role="editor")
+    path = f"/v1/diagrams/{diagram['uuid']}"
+    assert ok(author.get(path))["can_manage_sharing"] is True
+    assert ok(editor.get(path))["can_manage_sharing"] is False
+    refused = editor.patch(path, json={"api_access": True}, headers=csrf(editor))
+    assert refused.status_code == 403
+    # The editor can still edit the rest, and leaving the setting as it is
+    # is no change of it.
+    edited = editor.patch(
+        path, json={"name": "Renamed", "api_access": False}, headers=csrf(editor)
+    )
+    assert ok(edited)["name"] == "Renamed"
+    admin, _ = auth_client(role="admin")
+    assert ok(admin.patch(path, json={"api_access": True}, headers=csrf(admin)))[
+        "api_access"
+    ]
+    clone = ok(author.post(f"{path}/clone", json={}, headers=csrf(author)))
+    assert clone["api_access"] is False
 
 
 def test_a_token_reaches_nothing_else(client):

@@ -192,6 +192,8 @@
       method,
       headers,
       credentials: "same-origin",
+      // A request that must outlive the page (releasing a lock on pagehide).
+      ...(options.keepalive ? { keepalive: true } : {}),
       body:
         hasBody && headers["Content-Type"] === "application/json"
           ? JSON.stringify(options.body)
@@ -266,6 +268,21 @@
         <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
       </div>
     `;
+
+    // An action the toast offers (Undo, say): one button, which runs it and
+    // closes the toast.
+    if (opts?.action?.label && typeof opts.action.onClick === "function") {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-sm btn-light me-2 my-auto";
+      button.dataset.toastAction = "";
+      button.textContent = String(opts.action.label);
+      button.addEventListener("click", () => {
+        toastEl.remove();
+        opts.action.onClick();
+      });
+      toastEl.querySelector(".btn-close").before(button);
+    }
 
     container.appendChild(toastEl);
 
@@ -403,6 +420,7 @@
   const ALLOWED_START_PAGES = [
     { value: "/index.html", label: "Diagrams", permission: "public" },
     { value: "/folders.html", label: "Folders", permission: "public" },
+    { value: "/templates.html", label: "Templates", permission: "public" },
     { value: "/tags.html", label: "Tags", permission: "public" },
     { value: "/account.html", label: "Account", permission: "public" },
     { value: "/admin.html", label: "Admin", permission: "admin" },
@@ -464,8 +482,10 @@
         typeof raw?.auto_apply_enabled === "boolean"
           ? raw.auto_apply_enabled
           : true,
+      // The source shows beside the preview unless the account chose
+      // otherwise.
       diagram_source_collapsed_by_default:
-        raw?.diagram_source_collapsed_by_default !== false,
+        raw?.diagram_source_collapsed_by_default === true,
       diagram_sidebar_collapsed_by_default:
         raw?.diagram_sidebar_collapsed_by_default !== false,
     };
@@ -594,7 +614,7 @@
       sticky_enabled: state.userPreferences?.sticky_enabled !== false,
       auto_apply_enabled: state.userPreferences?.auto_apply_enabled !== false,
       diagram_source_collapsed_by_default:
-        state.userPreferences?.diagram_source_collapsed_by_default !== false,
+        state.userPreferences?.diagram_source_collapsed_by_default === true,
       diagram_sidebar_collapsed_by_default:
         state.userPreferences?.diagram_sidebar_collapsed_by_default !== false,
     };
@@ -747,6 +767,11 @@
         applyFeatureVisibility();
         watchNavbarForFeatures();
         startNotifications();
+        // Opening a diagram puts it first among those recently opened.
+        if (/\/diagram\.html$/.test(window.location.pathname || ""))
+          rememberDiagram(
+            new URLSearchParams(window.location.search || "").get("id"),
+          );
 
         const redirected = maybeRedirectToPreferredStart();
         if (redirected) {
@@ -793,6 +818,7 @@
       return;
     }
     stopNotifications();
+    forgetRecentDiagrams();
     state.me = null;
     state.csrfToken = null;
     state.userPreferences = normalizeUserPreferences(null);
@@ -819,7 +845,7 @@
     if (typeof value === "number") return escapeHtml(value);
     if (Array.isArray(value) || typeof value === "object") {
       const text = JSON.stringify(value, null, 2);
-      return `<pre class="small bg-light border rounded p-2 mb-0 changelog-json">${escapeHtml(text)}</pre>`;
+      return `<pre class="small bg-body-tertiary border rounded p-2 mb-0 changelog-json">${escapeHtml(text)}</pre>`;
     }
     return escapeHtml(value);
   }
@@ -1091,8 +1117,155 @@
     if (select.value !== chosen) select.value = "";
   }
 
+  // What each stored visibility is called wherever MIDENA shows it.
+  const VISIBILITY_LABELS = Object.freeze({
+    private: "Only me and people I share with",
+    internal: "Shared internally",
+    public: "Public link and embed",
+  });
+
+  function visibilityLabel(visibility) {
+    return VISIBILITY_LABELS[visibility] || VISIBILITY_LABELS.private;
+  }
+
+  // The diagrams this account opened lately in this browser, newest first:
+  // each one's UUID and name, nothing else. The diagram list checks every
+  // entry against the API before it shows it, and signing out forgets them.
+  const RECENT_PREFIX = "midena.recent.";
+  const RECENT_LIMIT = 8;
+  const RECENT_ID =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  function recentKey() {
+    return state.me?.id ? `${RECENT_PREFIX}${state.me.id}` : null;
+  }
+
+  function recentDiagrams() {
+    const key = recentKey();
+    if (!key) return [];
+    let stored = [];
+    try {
+      stored = JSON.parse(window.localStorage.getItem(key) || "[]");
+    } catch (_) {
+      return [];
+    }
+    const seen = new Set();
+    return (Array.isArray(stored) ? stored : [])
+      .filter((entry) => RECENT_ID.test(String(entry?.id || "")))
+      .map((entry) => ({
+        id: String(entry.id).toLowerCase(),
+        name: typeof entry.name === "string" ? entry.name.slice(0, 240) : "",
+      }))
+      .filter((entry) => !seen.has(entry.id) && seen.add(entry.id))
+      .slice(0, RECENT_LIMIT);
+  }
+
+  function replaceRecentDiagrams(entries) {
+    const key = recentKey();
+    if (!key) return;
+    try {
+      window.localStorage.setItem(
+        key,
+        JSON.stringify(
+          entries
+            .slice(0, RECENT_LIMIT)
+            .map(({ id, name }) => ({ id, name: String(name || "") })),
+        ),
+      );
+    } catch (_) {}
+  }
+
+  // Puts a diagram first; a visit that does not know the name keeps the
+  // one already remembered.
+  function rememberDiagram(id, name = "") {
+    if (!RECENT_ID.test(String(id || ""))) return;
+    const uuid = String(id).toLowerCase();
+    const earlier = recentDiagrams();
+    const known = earlier.find((entry) => entry.id === uuid);
+    replaceRecentDiagrams([
+      { id: uuid, name: String(name || known?.name || "").slice(0, 240) },
+      ...earlier.filter((entry) => entry.id !== uuid),
+    ]);
+  }
+
+  function forgetRecentDiagrams() {
+    try {
+      const keys = [];
+      for (let at = 0; at < window.localStorage.length; at += 1) {
+        const key = window.localStorage.key(at);
+        if (key?.startsWith(RECENT_PREFIX)) keys.push(key);
+      }
+      keys.forEach((key) => window.localStorage.removeItem(key));
+    } catch (_) {}
+  }
+
+  // Why the AI panel is unavailable to this account, from
+  // /api/v1/diagram-ai/status (or the error loading it).
+  // -- Focus and motion ----------------------------------------------------
+
+  // Whether the person asked for less motion.
+  function reducedMotion() {
+    return Boolean(
+      window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches,
+    );
+  }
+
+  // How a script scrolls something into view: smoothly, unless the person
+  // asked for less motion.
+  function scrollBehaviour() {
+    return reducedMotion() ? "auto" : "smooth";
+  }
+
+  // Gives focus back to `opener`, what opened a dialog or panel. An item of
+  // a menu that has since closed hands it to the menu's button. Whether the
+  // focus moved is the answer: a browser does not focus what is not shown.
+  function focusOpener(opener) {
+    if (!opener?.isConnected) return false;
+    const menu = opener.closest?.(".dropdown-menu:not(.show)");
+    const target = menu
+      ? menu.parentElement?.querySelector(
+          ':scope > [data-bs-toggle="dropdown"]',
+        )
+      : opener;
+    if (!target || target.disabled || target.closest("[hidden]")) return false;
+    target.focus();
+    return document.activeElement === target;
+  }
+
+  // Every dialog gives focus back to what opened it as it closes; Bootstrap
+  // does so itself only for dialogs opened through data-bs-toggle.
+  const dialogOpeners = new WeakMap();
+  document.addEventListener("show.bs.modal", (event) => {
+    const opener = event.relatedTarget || document.activeElement;
+    if (!opener || opener === document.body || event.target.contains(opener))
+      return;
+    dialogOpeners.set(event.target, opener);
+  });
+  document.addEventListener("hidden.bs.modal", (event) => {
+    const opener = dialogOpeners.get(event.target);
+    dialogOpeners.delete(event.target);
+    if (!opener || document.querySelector(".modal.show")) return;
+    const now = document.activeElement;
+    // Focus that has already moved on (Bootstrap's own return, or a field
+    // the page chose) stays where it is.
+    if (now && now !== document.body && !event.target.contains(now)) return;
+    focusOpener(opener);
+  });
+
+  function aiUnavailableMessage(status) {
+    if (status?.error) return status.error;
+    if (status?.enabled)
+      return "Your account may not use AI generation. An administrator can grant the diagram.ai permission.";
+    return "AI diagram generation is not configured. Set MIDENA_AI_API_KEY and MIDENA_AI_MODEL in the API environment.";
+  }
+
   window.MIDENA = {
     state,
+    aiUnavailableMessage,
+    visibilityLabel,
+    recentDiagrams,
+    rememberDiagram,
+    replaceRecentDiagrams,
     api: apiRequest,
     initAuth,
     ensureInitialized,
@@ -1137,5 +1310,8 @@
     downloadText,
     folderChoices,
     fillFolderSelect,
+    reducedMotion,
+    scrollBehaviour,
+    focusOpener,
   };
 })();

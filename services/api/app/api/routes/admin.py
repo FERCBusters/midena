@@ -60,6 +60,7 @@ from app.services.entity_changelog import (
     list_entity_changelogs,
     record_entity_changelog,
 )
+from app.services.notifications import OUTBOXES, outbox_history
 from app.tasks.notifications import kick_delivery
 
 logger = logging.getLogger(__name__)
@@ -624,47 +625,17 @@ def admin_notifications(
 ):
     """Both mail outboxes, newest first: share notices (MIDENA's) and account
     security notices (mosp's), with each message's delivery state and failure."""
-    from app.db.models import Notification, SecurityNotification
-
-    limit = max(1, min(int(limit or 50), 200))
-    outboxes = (("share", Notification), ("security", SecurityNotification))
-    rows = sorted(
-        (
-            (kind, row)
-            for kind, model in outboxes
-            for row in db.query(model)
-            .order_by(model.created_at.desc())
-            .limit(limit)
-            .all()
-        ),
-        key=lambda item: item[1].created_at,
-        reverse=True,
-    )[:limit]
 
     def counted(status: str) -> int:
         return sum(
             db.query(model).filter(model.status == status).count()
-            for _, model in outboxes
+            for _, model in OUTBOXES
         )
 
     return {
         "pending": counted("pending"),
         "failed": counted("failed"),
-        "notifications": [
-            {
-                "id": str(row.id),
-                "kind": kind,
-                "user_id": str(row.user_id) if row.user_id else None,
-                "recipient": row.recipient,
-                "subject": row.subject,
-                "status": row.status,
-                "attempts": row.attempts,
-                "last_error": row.last_error,
-                "created_at": row.created_at,
-                "sent_at": row.sent_at,
-            }
-            for kind, row in rows
-        ],
+        "notifications": outbox_history(db, limit=min(limit, 200)),
     }
 
 

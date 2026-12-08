@@ -29,10 +29,12 @@ from mosp.security.regex import scan_pattern
 from mosp.security.route_policy import RouteCodes, RoutePolicy, RouteSet
 
 from app.security.permissions import (
+    PERM_DIAGRAM_AI,
     PERM_DIAGRAM_COMMENT,
     PERM_DIAGRAM_EXPORT,
     PERM_DIAGRAM_WRITE,
     PERM_FOLDER_MANAGE,
+    PERM_TEMPLATE_MANAGE,
 )
 
 PUBLIC_ROUTES = RouteSet(
@@ -55,12 +57,15 @@ GATED_WRITES = {
     ("PATCH", "/v1/folders/{folder_id}"): PERM_FOLDER_MANAGE,
     ("DELETE", "/v1/folders/{folder_id}"): PERM_FOLDER_MANAGE,
     # Diagrams.
-    ("POST", "/v1/diagram-ai/generate"): PERM_DIAGRAM_WRITE,
-    ("POST", "/v1/diagrams/{diagram_ref}/ai/generate"): PERM_DIAGRAM_WRITE,
+    # AI generation: the route also needs diagram.write.
+    ("POST", "/v1/diagram-ai/generate"): PERM_DIAGRAM_AI,
+    ("POST", "/v1/diagrams/{diagram_ref}/ai/generate"): PERM_DIAGRAM_AI,
     ("POST", "/v1/diagrams"): PERM_DIAGRAM_WRITE,
     ("POST", "/v1/diagrams/{diagram_ref}/clone"): PERM_DIAGRAM_WRITE,
     ("PATCH", "/v1/diagrams/{diagram_ref}"): PERM_DIAGRAM_WRITE,
     ("POST", "/v1/diagrams/{diagram_ref}/save"): PERM_DIAGRAM_WRITE,
+    # An autosaved draft: the route needs write access as a save does.
+    ("PUT", "/v1/diagrams/{diagram_ref}/draft"): PERM_DIAGRAM_WRITE,
     ("POST", "/v1/diagrams/{diagram_ref}/lock"): PERM_DIAGRAM_WRITE,
     ("POST", "/v1/diagrams/{diagram_ref}/comments"): PERM_DIAGRAM_COMMENT,
     ("POST", "/v1/diagrams/{diagram_ref}/entity-links"): PERM_DIAGRAM_WRITE,
@@ -68,6 +73,10 @@ GATED_WRITES = {
     ("POST", "/v1/diagrams/{diagram_ref}/metadata-links"): PERM_DIAGRAM_WRITE,
     ("DELETE", "/v1/metadata-links/{link_id}"): PERM_DIAGRAM_WRITE,
     ("POST", "/v1/diagrams/{diagram_ref}/export/google-drive"): PERM_DIAGRAM_EXPORT,
+    # Templates: every signed-in account reads them; managers change them.
+    ("POST", "/v1/templates"): PERM_TEMPLATE_MANAGE,
+    ("PATCH", "/v1/templates/{template_id}"): PERM_TEMPLATE_MANAGE,
+    ("DELETE", "/v1/templates/{template_id}"): PERM_TEMPLATE_MANAGE,
 }
 
 OBJECT_CHECKED = RouteSet(
@@ -87,7 +96,13 @@ SELF_SERVICE = RouteSet(
     {
         "PUT": ("/v1/me/preferences",),
         "POST": ("/v1/me/shortcuts",),
-        "DELETE": ("/v1/me/shortcuts/{shortcut_id}",),
+        # The routes delete only the account's own AI requests and its own
+        # draft of a diagram.
+        "DELETE": (
+            "/v1/me/shortcuts/{shortcut_id}",
+            "/v1/me/ai-history/{request_id}",
+            "/v1/diagrams/{diagram_ref}/draft",
+        ),
     }
 )
 

@@ -15,7 +15,9 @@ PERM_DIAGRAM_READ_PRIVATE = "diagram.read_private"
 PERM_DIAGRAM_WRITE = "diagram.write"
 PERM_DIAGRAM_COMMENT = "diagram.comment"
 PERM_DIAGRAM_EXPORT = "diagram.export"
+PERM_DIAGRAM_AI = "diagram.ai"
 PERM_FOLDER_MANAGE = "folder.manage"
+PERM_TEMPLATE_MANAGE = "template.manage"
 PERM_AUDITTRAIL_READ = "audittrail.read"
 
 
@@ -31,8 +33,16 @@ DEFAULT_PERMISSION_SEED = [
     {"code": PERM_DIAGRAM_COMMENT, "description": "Comment on readable diagrams"},
     {"code": PERM_DIAGRAM_EXPORT, "description": "Export readable diagrams"},
     {
+        "code": PERM_DIAGRAM_AI,
+        "description": "Ask the AI provider to draft flowcharts and sequence diagrams (with diagram.write); prompts and diagram source go to the provider",
+    },
+    {
         "code": PERM_FOLDER_MANAGE,
         "description": "Create, rename, move and delete folders",
+    },
+    {
+        "code": PERM_TEMPLATE_MANAGE,
+        "description": "Add, rename, describe and delete the installation's diagram templates, including from any diagram one can read",
     },
     {
         "code": PERM_AUDITTRAIL_READ,

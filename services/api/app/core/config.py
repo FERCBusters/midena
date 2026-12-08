@@ -70,12 +70,24 @@ class Settings(MospSettings):
     ai_api_base_url: str = Field(default="https://api.regolo.ai/v1")
     ai_api_key: str = Field(default="", repr=False)
     ai_model: str = Field(default="")
-    ai_temperature: float = Field(default=0.2, ge=0.0, le=1.0)
-    ai_max_tokens: int = Field(default=2500, ge=256, le=12000)
-    ai_timeout_seconds: int = Field(default=45, ge=5, le=120)
+    # The sampling temperature sent with each request, or none, so the model
+    # uses its own default: some models refuse any value but their default.
+    ai_temperature: float | None = Field(default=None, ge=0.0, le=1.0)
+    # The most the model may write in one answer, in tokens, thinking included
+    # for models that think.
+    ai_max_tokens: int = Field(default=16000, ge=256, le=128_000)
+    # The whole provider request, however slowly the answer arrives, ends
+    # within this many seconds.
+    ai_timeout_seconds: int = Field(default=300, ge=5, le=600)
     # Requests each account may make per window.
     ai_rate_limit_attempts: int = Field(default=30, ge=1, le=10000)
     ai_rate_limit_window_seconds: int = Field(default=3600, ge=60, le=86400)
+
+    @field_validator("ai_temperature", mode="before")
+    @classmethod
+    def _validate_ai_temperature(cls, value: object) -> object:
+        # An empty MIDENA_AI_TEMPERATURE leaves the temperature to the model.
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("ai_api_base_url")
     @classmethod

@@ -16,7 +16,7 @@ from mosp.services import outbox
 from mosp.services.mailer import send_email, smtp_configured
 from sqlalchemy.orm import Session
 
-from app.db.models import Notification
+from app.db.models import Notification, SecurityNotification
 
 
 def queue_email(
@@ -60,34 +60,47 @@ def deliver_pending(limit: int = 10) -> int:
     )
 
 
-def notification_snapshot(
-    db: Session, *, user_id: uuid.UUID, limit: int = 20
-) -> list[dict[str, Any]]:
-    """The user's own outbox history: what was mailed to them and when.
+# Every mail MIDENA sends goes through one of these: its own share notices,
+# and MOSP's account security notices.
+OUTBOXES: tuple[tuple[str, type[Notification] | type[SecurityNotification]], ...] = (
+    ("share", Notification),
+    ("security", SecurityNotification),
+)
 
-    Bodies are never returned; a queued row that has already been sent
-    carries no body by design, and rows still pending keep their body only
-    server-side.
+
+def outbox_history(
+    db: Session, *, limit: int, user_id: uuid.UUID | None = None
+) -> list[dict[str, Any]]:
+    """Mail from both outboxes, newest first: everything, or one account's.
+
+    Bodies are never returned: a sent message keeps none, and a pending one
+    keeps its body server-side only.
     """
-    rows = (
-        db.query(Notification)
-        .filter(Notification.user_id == user_id)
-        .order_by(Notification.created_at.desc())
-        .limit(max(1, int(limit or 20)))
-        .all()
-    )
+    limit = max(1, int(limit))
+    rows: list[tuple[str, Any]] = []
+    for kind, model in OUTBOXES:
+        query = db.query(model)
+        if user_id is not None:
+            query = query.filter(model.user_id == user_id)
+        rows += [
+            (kind, row)
+            for row in query.order_by(model.created_at.desc()).limit(limit).all()
+        ]
+    rows.sort(key=lambda item: item[1].created_at, reverse=True)
     return [
         {
             "id": str(row.id),
-            "subject": row.subject,
+            "kind": kind,
+            "user_id": str(row.user_id) if row.user_id else None,
             "recipient": row.recipient,
+            "subject": row.subject,
             "status": row.status,
             "attempts": row.attempts,
             "last_error": row.last_error,
             "created_at": row.created_at,
             "sent_at": row.sent_at,
         }
-        for row in rows
+        for kind, row in rows[:limit]
     ]
 
 

@@ -6,6 +6,8 @@ state the application itself produces (sessions, locks past their expiry).
 
 from __future__ import annotations
 
+import time
+
 from app.db.models import Group, Permission, User, user_groups
 from app.db.session import SessionLocal
 from mosp.security.permissions import bump_authz_versions
@@ -94,3 +96,34 @@ def share(client, diagram_uuid: str, identifier: str, role: str = "viewer") -> d
             headers=csrf(client),
         )
     )
+
+
+# Whether work on hostile text grows in step with the text: a recipe runs at a
+# quarter of the largest accepted size and at the full size, in this process's
+# CPU time. Quadratic work grows about sixteen-fold, linear about four-fold; a
+# ratio stays meaningful under coverage and load, where one timed run against a
+# fixed limit does not. Runs quicker than LINEAR_NOISE_SECONDS pass whatever
+# their ratio, since timer noise dominates them.
+LINEAR_MAX_GROWTH = 9
+LINEAR_NOISE_SECONDS = 0.15
+
+
+def assert_linear(make, work, largest: int, label: str = "") -> tuple[float, float]:
+    """Fail when ``work(make(size))`` grows faster than linearly in size."""
+    small, large = make(largest // 4), make(largest)
+    assert len(large) <= largest, f"{label}: input exceeds the limit"
+
+    def cpu(text) -> float:
+        start = time.process_time()
+        work(text)
+        return time.process_time() - start
+
+    cpu(small)
+    small_seconds = max(cpu(small), 0.001)
+    large_seconds = cpu(large)
+    growth = large_seconds / small_seconds
+    assert large_seconds < LINEAR_NOISE_SECONDS or growth < LINEAR_MAX_GROWTH, (
+        f"{label}: {small_seconds:.3f}s at {len(small)}, "
+        f"{large_seconds:.3f}s at {len(large)} (x{growth:.1f})"
+    )
+    return small_seconds, large_seconds

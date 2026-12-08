@@ -19,19 +19,9 @@
       "count": 5
     }
   },
-  "services/ui/public/pages/diagram.js": {
-    "no-unsanitized/property": {
-      "count": 19
-    }
-  },
   "services/ui/public/pages/index.js": {
     "no-unsanitized/property": {
       "count": 8
-    }
-  },
-  "services/ui/public/pages/public-diagram.js": {
-    "no-unsanitized/property": {
-      "count": 1
     }
   },
   "services/ui/public/pages/tags.js": {

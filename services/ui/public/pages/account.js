@@ -29,6 +29,7 @@
     paletteNodes: [],
     prefs: {},
     shortcuts: [],
+    aiHistory: { started: false, items: [], offset: 0, open: null },
   };
 
   const el = {
@@ -73,10 +74,15 @@
     newPassword: document.getElementById("newPassword"),
     confirmPassword: document.getElementById("confirmPassword"),
     passwordMsg: document.getElementById("passwordMsg"),
+    tabBtnAiHistory: document.getElementById("tabBtnAiHistory"),
+    aiHistoryStatus: document.getElementById("aiHistoryStatus"),
+    aiHistoryList: document.getElementById("aiHistoryList"),
+    aiHistoryMore: document.getElementById("aiHistoryMore"),
+    aiHistoryDetail: document.getElementById("aiHistoryDetail"),
   };
 
   // Hash navigation: #profile, #preferences,
-  // #shortcuts, #password. A tab hidden for this account is never shown.
+  // #shortcuts, #ai-history, #password. A tab hidden for this account is never shown.
   function showTabFromHash() {
     const hash = String(window.location.hash || "")
       .replace("#", "")
@@ -400,11 +406,94 @@
     toast("Shortcut saved.", "success");
   }
 
+  // The account's own AI requests (/api/v1/me/ai-history), newest first, a
+  // page at a time; each opens read only and can be deleted. Rendered by
+  // ai-history-view.js, which places every value as text.
+  function closeAiRequest() {
+    state.aiHistory.open = null;
+    el.aiHistoryDetail.hidden = true;
+    el.aiHistoryDetail.replaceChildren();
+  }
+
+  function renderAiHistory(total) {
+    const history = state.aiHistory;
+    el.aiHistoryStatus.textContent = history.items.length
+      ? `${total} AI request(s).`
+      : "You have no AI requests on record.";
+    el.aiHistoryMore.hidden = history.offset >= total;
+    el.aiHistoryList.replaceChildren();
+    if (!history.items.length) return;
+    el.aiHistoryList.append(
+      window.MidenaAiHistory.table(history.items, {
+        onOpen: openAiRequest,
+        onDelete: deleteAiRequest,
+      }),
+    );
+  }
+
+  async function loadAiHistory(next = false) {
+    const history = state.aiHistory;
+    try {
+      const page = await api(
+        `/api/v1/me/ai-history?offset=${next ? history.offset : 0}`,
+      );
+      history.items = next ? [...history.items, ...page.items] : page.items;
+      history.offset = page.offset + page.items.length;
+      renderAiHistory(page.total);
+    } catch (err) {
+      el.aiHistoryStatus.textContent =
+        err?.message || "Could not load your AI history.";
+    }
+  }
+
+  async function openAiRequest(item) {
+    try {
+      const record = await api(
+        `/api/v1/me/ai-history/${encodeURIComponent(item.id)}`,
+      );
+      state.aiHistory.open = item.id;
+      el.aiHistoryDetail.replaceChildren(
+        window.MidenaAiHistory.detail(record, {
+          note: "Administrators can read this request too.",
+          onClose: closeAiRequest,
+        }),
+      );
+      el.aiHistoryDetail.hidden = false;
+    } catch (err) {
+      toast(err?.message || "Could not open the AI request", "error");
+    }
+  }
+
+  async function deleteAiRequest(item) {
+    if (!confirm("Delete this AI request? It cannot be restored.")) return;
+    try {
+      await api(`/api/v1/me/ai-history/${encodeURIComponent(item.id)}`, {
+        method: "DELETE",
+      });
+      if (state.aiHistory.open === item.id) closeAiRequest();
+      toast("AI request deleted.", "success");
+    } catch (err) {
+      toast(err?.message || "Could not delete the AI request", "error");
+    }
+    await loadAiHistory();
+  }
+
+  function initAiHistory() {
+    if (!el.tabBtnAiHistory || !el.aiHistoryList) return;
+    el.tabBtnAiHistory.addEventListener("shown.bs.tab", () => {
+      if (state.aiHistory.started) return;
+      state.aiHistory.started = true;
+      loadAiHistory();
+    });
+    el.aiHistoryMore.addEventListener("click", () => loadAiHistory(true));
+  }
+
   function setPasswordMsg(text, kind = "info") {
     if (!el.passwordMsg) return;
     el.passwordMsg.textContent = text || "";
     el.passwordMsg.className =
-      "small mt-2 " + (kind === "error" ? "text-danger" : "text-secondary");
+      "small mt-2 " +
+      (kind === "error" ? "text-danger" : "text-body-secondary");
   }
 
   async function submitChangePassword() {
@@ -444,7 +533,8 @@
     if (!el.mfaMsg) return;
     el.mfaMsg.textContent = text || "";
     el.mfaMsg.className =
-      "small mt-2 " + (kind === "error" ? "text-danger" : "text-secondary");
+      "small mt-2 " +
+      (kind === "error" ? "text-danger" : "text-body-secondary");
   }
 
   async function loadMyMail() {
@@ -453,18 +543,18 @@
       const body = await api("/api/v1/me/notifications");
       if (!body.length) {
         el.mailSummary.textContent =
-          "Nothing has been emailed to this account from the current configuration yet.";
+          "Nothing has been emailed to this account yet.";
         return;
       }
       // No fallback: without the shared escaper nothing is rendered.
       const escapeHtml = window.MIDENA.escapeHtml;
-      el.mailSummary.textContent = `${body.length} queued e-mail(s)`;
+      el.mailSummary.textContent = `${body.length} e-mail(s) to this account`;
       el.mailList.innerHTML = body
         .map(
           (
             n,
           ) => `<div class="d-flex justify-content-between border-bottom py-2 small">
-          <div>${escapeHtml(n.subject)} <span class="text-secondary">→ ${escapeHtml(n.recipient)}</span></div>
+          <div>${escapeHtml(n.subject)} <span class="text-body-secondary">→ ${escapeHtml(n.recipient)}</span></div>
           <div><span class="badge ${n.status === "sent" ? "text-bg-success" : n.status === "failed" ? "text-bg-danger" : "text-bg-secondary"}">${escapeHtml(n.status)}</span></div>
           </div>`,
         )
@@ -615,6 +705,7 @@
   }
 
   async function init() {
+    initAiHistory();
     initAccountTabs();
     state.me = await initAuth({ redirectOnFail: true });
     if (!state.me) return;
@@ -669,7 +760,7 @@
       el.prefAutoApply.checked = state.prefs?.auto_apply_enabled !== false;
     if (el.prefDiagramSourceCollapsed)
       el.prefDiagramSourceCollapsed.checked =
-        state.prefs?.diagram_source_collapsed_by_default !== false;
+        state.prefs?.diagram_source_collapsed_by_default === true;
     if (el.prefDiagramSidebarCollapsed)
       el.prefDiagramSidebarCollapsed.checked =
         state.prefs?.diagram_sidebar_collapsed_by_default !== false;

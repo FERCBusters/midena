@@ -31,22 +31,27 @@
       <ul class="nav nav-pills flex-column admin-tab-nav" id="accountTabs" role="tablist" aria-orientation="vertical">
       <li class="nav-item" role="presentation">
         <button class="nav-link active" id="tabBtnProfile" data-bs-toggle="tab" data-bs-target="#tabProfile" type="button" role="tab" aria-controls="tabProfile" aria-selected="true" data-hash="profile">
-          Profile
+          <i class="bi bi-person me-2" aria-hidden="true"></i>Profile
         </button>
       </li>
       <li class="nav-item" role="presentation">
         <button class="nav-link" id="tabBtnPreferences" data-bs-toggle="tab" data-bs-target="#tabPreferences" type="button" role="tab" aria-controls="tabPreferences" aria-selected="false" data-hash="preferences">
-          Preferences
+          <i class="bi bi-person-gear me-2" aria-hidden="true"></i>Preferences
         </button>
       </li>
                   <li class="nav-item" role="presentation">
         <button class="nav-link" id="tabBtnShortcuts" data-bs-toggle="tab" data-bs-target="#tabShortcuts" type="button" role="tab" aria-controls="tabShortcuts" aria-selected="false" data-hash="shortcuts">
-          Shortcuts
+          <i class="bi bi-bookmark-star me-2" aria-hidden="true"></i>Shortcuts
+        </button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link" id="tabBtnAiHistory" data-bs-toggle="tab" data-bs-target="#tabAiHistory" type="button" role="tab" aria-controls="tabAiHistory" aria-selected="false" data-hash="ai-history">
+          <i class="bi bi-robot me-2" aria-hidden="true"></i>AI history
         </button>
       </li>
       <li class="nav-item" role="presentation">
         <button class="nav-link" id="tabBtnPassword" data-bs-toggle="tab" data-bs-target="#tabPassword" type="button" role="tab" aria-controls="tabPassword" aria-selected="false" data-hash="password">
-          Password &amp; security
+          <i class="bi bi-shield-check me-2" aria-hidden="true"></i>Password &amp; security
         </button>
       </li>
       </ul>
@@ -105,7 +110,7 @@
                         <input id="prefSticky" class="form-check-input" type="checkbox" />
                         <label class="form-check-label" for="prefSticky">Keep filters/visual controls pinned while scrolling</label>
                       </div>
-                      <div class="text-secondary small mt-1">When enabled, key filter panels stay visible as you scroll long lists/graphs.</div>
+                      <div class="text-body-secondary small mt-1">When enabled, key filter panels stay visible as you scroll long lists/graphs.</div>
                     </div>
 
                     <div class="col-12 col-lg-6">
@@ -114,7 +119,7 @@
                         <input id="prefAutoApply" class="form-check-input" type="checkbox" />
                         <label class="form-check-label" for="prefAutoApply">Automatically refresh results after changing filters</label>
                       </div>
-                      <div class="text-secondary small mt-1">If disabled, use the “Apply filters” button instead.</div>
+                      <div class="text-body-secondary small mt-1">If disabled, use the “Apply filters” button instead.</div>
                     </div>
 
                     <div class="col-12 col-lg-6">
@@ -126,10 +131,10 @@
                     </div>
 
                     <div class="col-12 col-lg-6">
-                      <label class="form-label small mb-1">Diagram sidebar</label>
+                      <label class="form-label small mb-1">Diagram inspector</label>
                       <div class="form-check form-switch">
                         <input id="prefDiagramSidebarCollapsed" class="form-check-input" type="checkbox" />
-                        <label class="form-check-label" for="prefDiagramSidebarCollapsed">Start with the comments and links sidebar collapsed</label>
+                        <label class="form-check-label" for="prefDiagramSidebarCollapsed">Open the inspector by default only on wide screens</label>
                       </div>
                     </div>
                   </div>
@@ -167,8 +172,23 @@
         </div>
       </div>
 
+      <div class="tab-pane fade" id="tabAiHistory" role="tabpanel" aria-labelledby="tabBtnAiHistory" tabindex="0">
+        <div class="card mb-3">
+          <div class="card-header">
+            <div class="fw-bold">AI history</div>
+            <div class="small-muted">Your requests for AI generation: the prompt, the earlier chat turns and the diagram source MIDENA sent to the AI provider, and what came back. Administrators can read these to review what was sent to the AI provider. They are deleted after a period an administrator sets, and you can delete any of them sooner.</div>
+          </div>
+          <div class="card-body">
+            <div id="aiHistoryStatus" class="small text-body-secondary mb-2" role="status" aria-live="polite">Loading…</div>
+            <div id="aiHistoryList"></div>
+            <button id="aiHistoryMore" type="button" class="btn btn-sm btn-outline-primary mt-2" hidden>Show more</button>
+            <div id="aiHistoryDetail" class="mt-3" hidden></div>
+          </div>
+        </div>
+      </div>
+
       <div class="tab-pane fade" id="tabPassword" role="tabpanel" aria-labelledby="tabBtnPassword" tabindex="0">
-        <div class="card d-none" id="passwordCard">
+        <div class="card mb-3 d-none" id="passwordCard">
           <div class="card-header">
             <div class="fw-bold">Password</div>
             <div class="small-muted">Change your password (local accounts only).</div>
@@ -193,12 +213,12 @@
                 </button>
               </div>
             </form>
-            <div id="passwordMsg" class="text-secondary small mt-2"></div>
+            <div id="passwordMsg" class="text-body-secondary small mt-2"></div>
           </div>
         </div>
-        <div class="text-secondary small" id="passwordUnavailableMsg"></div>
+        <div class="text-body-secondary small" id="passwordUnavailableMsg"></div>
 
-        <div class="card d-none" id="mfaCard">
+        <div class="card mb-3 d-none" id="mfaCard">
           <div class="card-header">
             <div class="fw-bold">Two-factor authentication</div>
             <div class="small-muted">Protect local sign-in with an authenticator app, security key or passkey. Recovery codes let you sign in if you lose your authenticator.</div>
@@ -216,7 +236,7 @@
                 </button>
               </div>
             </form>
-            <div class="text-secondary small mt-2" id="mfaMsg"></div>
+            <div class="text-body-secondary small mt-2" id="mfaMsg"></div>
           </div>
         </div>
 
@@ -244,13 +264,13 @@
           </div>
         </div>
 
-        <div class="card d-none" id="mailCard">
+        <div class="card mb-3 d-none" id="mailCard">
           <div class="card-header">
             <div class="fw-bold">E-mail deliveries</div>
             <div class="small-muted">Every mail this account asked for, with its delivery state. If something shows as pending or failed, the admin can check the shared outbox.</div>
           </div>
           <div class="card-body">
-            <div id="mailSummary" class="small text-secondary mb-2">Loading…</div>
+            <div id="mailSummary" class="small text-body-secondary mb-2">Loading…</div>
             <div id="mailList"></div>
           </div>
         </div>
@@ -263,6 +283,7 @@
   <script src="/vendor/bootstrap/bootstrap.bundle.min.js"></script>
   <script type="module" src="/mosp-shell.js"></script>
   <script defer src="/app.js"></script>
+  <script defer src="/pages/ai-history-view.js"></script>
   <script defer src="/pages/account.js"></script>
 </body>
 </html>

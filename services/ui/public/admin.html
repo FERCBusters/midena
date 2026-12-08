@@ -29,17 +29,17 @@
       <ul class="nav nav-pills flex-column admin-tab-nav" id="adminTabs" role="tablist" aria-orientation="vertical">
         <li class="nav-item" role="presentation">
           <button class="nav-link active" id="tab-access" data-bs-toggle="tab" data-bs-target="#pane-access" type="button" role="tab" aria-controls="pane-access" aria-selected="true">
-            Users, groups &amp; permissions
+            <i class="bi bi-people me-2" aria-hidden="true"></i>Users, groups &amp; permissions
           </button>
         </li>
         <li class="nav-item" role="presentation">
           <button class="nav-link" id="tab-audit" data-bs-toggle="tab" data-bs-target="#pane-audit" type="button" role="tab" aria-controls="pane-audit" aria-selected="false">
-            Audit &amp; changelog
+            <i class="bi bi-clock-history me-2" aria-hidden="true"></i>Audit &amp; changelog
           </button>
         </li>
                 <li class="nav-item" role="presentation">
           <button class="nav-link" id="tab-mail" data-bs-toggle="tab" data-bs-target="#pane-mail" type="button" role="tab" aria-controls="pane-mail" aria-selected="false">
-            E-mail outbox
+            <i class="bi bi-envelope me-2" aria-hidden="true"></i>E-mail outbox
           </button>
         </li>
                 <li class="nav-item" role="presentation">
@@ -59,12 +59,17 @@
         </li>
                 <li class="nav-item" role="presentation">
           <button class="nav-link" id="tab-features" data-bs-toggle="tab" data-bs-target="#pane-features" type="button" role="tab" aria-controls="pane-features" aria-selected="false">
-            Features
+            <i class="bi bi-sliders me-2" aria-hidden="true"></i>Features
           </button>
         </li>
                 <li class="nav-item" role="presentation">
           <button class="nav-link" id="tab-api-tokens" data-bs-toggle="tab" data-bs-target="#pane-api-tokens" type="button" role="tab" aria-controls="pane-api-tokens" aria-selected="false">
             <i class="bi bi-key me-2" aria-hidden="true"></i>API tokens
+          </button>
+        </li>
+        <li class="nav-item" role="presentation">
+          <button class="nav-link" id="tab-ai-history" data-bs-toggle="tab" data-bs-target="#pane-ai-history" type="button" role="tab" aria-controls="pane-ai-history" aria-selected="false">
+            <i class="bi bi-robot me-2" aria-hidden="true"></i>AI history
           </button>
         </li>
       </ul>
@@ -342,6 +347,52 @@
             </div>
           </div>
         </section>
+
+        <section class="tab-pane fade" id="pane-ai-history" role="tabpanel" aria-labelledby="tab-ai-history" tabindex="0">
+          <div class="card mb-3">
+            <div class="card-body">
+              <h2 class="h5">AI history</h2>
+              <p>Every request for AI generation that reached the AI provider: the prompt, the earlier chat turns and the diagram source sent, what came back and how it ended. Records are read only here. Each account can read and delete its own on its Account page.</p>
+              <p class="small text-muted">Opening a record is recorded in the audit trail under your account.</p>
+              <div id="ai-history-status" class="small" role="status" aria-live="polite" hidden></div>
+              <form id="aiHistoryFilter" class="row g-2 align-items-end mb-3">
+                <div class="col-md-4">
+                  <label class="form-label" for="ai-history-user">Account name contains</label>
+                  <input id="ai-history-user" class="form-control form-control-sm" name="username" maxlength="128" placeholder="any account" />
+                </div>
+                <div class="col-md-auto">
+                  <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-filter" aria-hidden="true"></i> Apply</button>
+                </div>
+              </form>
+              <div id="ai-history-list"></div>
+              <button id="ai-history-more" type="button" class="btn btn-sm btn-outline-primary mt-2" hidden>Show more</button>
+              <div id="ai-history-detail" class="mt-3" hidden></div>
+            </div>
+          </div>
+          <div class="card mb-3">
+            <div class="card-body">
+              <h2 class="h5">Retention</h2>
+              <p class="small text-muted">AI requests older than this are deleted by the housekeeping run every 15 minutes.</p>
+              <form id="aiRetentionForm" class="row g-2 align-items-end">
+                <div class="col-md-5">
+                  <label class="form-label" for="ai-retention-mode">Keep AI requests</label>
+                  <select id="ai-retention-mode" class="form-select form-select-sm">
+                    <option value="days">For a number of days</option>
+                    <option value="keep">Until their owner deletes them</option>
+                  </select>
+                </div>
+                <div class="col-md-3" id="ai-retention-days-wrap">
+                  <label class="form-label" for="ai-retention-days">Days</label>
+                  <input id="ai-retention-days" class="form-control form-control-sm" type="number" min="1" max="3650" step="1" />
+                </div>
+                <div class="col-md-auto">
+                  <button id="ai-retention-save" type="submit" class="btn btn-sm btn-primary" disabled>Save retention</button>
+                </div>
+              </form>
+              <div id="ai-retention-status" class="small mt-2" role="status" aria-live="polite"></div>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   </main>
@@ -353,5 +404,7 @@
   <script defer src="/pages/admin-features.js"></script>
   <script defer src="/pages/admin-diagrams.js"></script>
   <script defer src="/pages/admin-api-tokens.js"></script>
+  <script defer src="/pages/ai-history-view.js"></script>
+  <script defer src="/pages/admin-ai-history.js"></script>
 </body>
 </html>

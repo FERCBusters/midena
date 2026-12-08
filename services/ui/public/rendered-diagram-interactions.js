@@ -126,13 +126,16 @@
     return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
   }
 
-  function addTarget(targets, id, label, box, kind = "item") {
+  // `node` is the drawn element the target was found from (the first, when
+  // several share it), so an editor can tell what it stands for.
+  function addTarget(targets, id, label, box, kind = "item", node = null) {
     if (!id || !box || box.width <= 0 || box.height <= 0) return;
     const existing = targets.get(id) || {
       id,
       label: cleanText(label) || id,
       kind,
       boxes: [],
+      node,
     };
     existing.label = existing.label || cleanText(label) || id;
     existing.kind = existing.kind || kind;
@@ -219,6 +222,7 @@
         label,
         paddedBox(svgBox(node), 4, 4),
         "flowchart node",
+        node,
       );
     });
     return targets;
@@ -243,6 +247,7 @@
         label,
         box,
         "participant",
+        text,
       );
     });
 
@@ -270,6 +275,7 @@
         label,
         box,
         "message",
+        text,
       );
     });
     return targets;
@@ -609,10 +615,13 @@
     "listener",
   ]);
 
-  // The server's rule (app/security/svg.py): anything in CSS that could load a
-  // resource, or hide such text from this check. Only url(#fragment) passes.
+  // The server's rule (MOSP's security/svg.py): anything in CSS that could
+  // load a resource, or hide such text from this check. Only url(#fragment)
+  // passes. The browser also refuses image-set() and src(), which load an
+  // address written as a plain string. Each alternative is linear in the
+  // text: the space after `url(` is read once whether or not a quote follows.
   const UNSAFE_CSS =
-    /\\|<|@import|expression\s*\(|javascript:|behavior\s*:|-moz-binding|url\s*\((?!\s*['"]?\s*#)/i;
+    /\\|<|@import|expression\s*\(|javascript:|behavior\s*:|-moz-binding|url\s*\((?!\s*(?:['"]\s*)?#)|image-set\s*\(|(?:^|[^\w-])src\s*\(/i;
   const CSS_URL = /url\s*\(/i;
 
   function cleanSvgTree(root) {
@@ -651,9 +660,258 @@
     return root;
   }
 
-  // An SVG element built from markup by the XML parser (never as HTML), with
-  // anything that could act stripped, ready to insert into the page.
-  function svgNodeFromMarkup(markup) {
+  // --- A drawing's style sheets style only the drawing ---------------------
+  // A <style> inside an inline SVG applies to the whole page. Each drawing
+  // made here gets a fresh, unguessable id, and its sheets are rebuilt from
+  // what the browser's own CSS parser reads in them so that every rule
+  // matches inside that drawing only:
+  //   - each selector of a style rule is put under `#<id> ` (a selector
+  //     opening with the drawing's old id, or with `svg`, names the drawing
+  //     itself and takes the new id in its place); one naming the page's
+  //     root or body (html, body, :root, :scope, :host, &) is dropped;
+  //   - @media and @supports keep their rules, rewritten the same way;
+  //   - @keyframes names are global, so each takes the drawing's id as a
+  //     prefix and the drawing's animation names follow it (Mermaid's
+  //     animated edges keep moving);
+  //   - every other rule (@import, @font-face, @namespace, @page, @layer,
+  //     @property, @container, nested rules, anything unknown) is dropped.
+  // Where the browser offers no parser for a sheet, the sheet is dropped.
+  const STYLE_RULE = 1;
+  const MEDIA_RULE = 4;
+  const KEYFRAMES_RULE = 7;
+  const SUPPORTS_RULE = 12;
+  const MAX_RULE_DEPTH = 4;
+  // Selectors that name the page rather than the drawing.
+  const PAGE_SELECTOR =
+    /(?:^|[\s>+~(,|])(?:html|body)(?![\w-])|:(?:root|scope|host)(?![\w-])|&/i;
+  // Text that would not stay one selector, condition or value when the
+  // rebuilt sheet is read again.
+  const CSS_BOUNDARY = /[{};@<\\]/;
+  const VALUE_BOUNDARY = /[{};<\\]/;
+  const PROPERTY_NAME = /^-{0,2}[A-Za-z_][\w-]*$/;
+  const KEYFRAMES_NAME = /^-?[A-Za-z_][\w-]*$/;
+  const KEYFRAME_SELECTOR = /^(?:from|to|\d{1,3}(?:\.\d+)?%)$/i;
+  const ANIMATION_PROPERTIES = new Set([
+    "animation",
+    "animation-name",
+    "-webkit-animation",
+    "-webkit-animation-name",
+  ]);
+
+  let drawingCount = 0;
+
+  // An id no drawing can name in advance: a page counter and 48 random bits.
+  function newDrawingId() {
+    const bytes = new Uint8Array(6);
+    crypto.getRandomValues(bytes);
+    drawingCount += 1;
+    const random = [...bytes]
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+    return `midena-svg-${drawingCount.toString(36)}-${random}`;
+  }
+
+  // The rules the browser reads in `text`, or null when it cannot read
+  // them apart from the page (no constructable style sheets).
+  function parsedRules(text) {
+    if (
+      typeof CSSStyleSheet !== "function" ||
+      typeof CSSStyleSheet.prototype.replaceSync !== "function"
+    )
+      return null;
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(text);
+      return [...sheet.cssRules];
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // A selector list split at its top-level commas, or null when brackets or
+  // quotes do not close.
+  function selectorList(text) {
+    const parts = [];
+    let depth = 0;
+    let quote = "";
+    let start = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      const char = text[i];
+      if (quote) {
+        if (char === quote) quote = "";
+      } else if (char === '"' || char === "'") quote = char;
+      else if (char === "(" || char === "[") depth += 1;
+      else if (char === ")" || char === "]") depth -= 1;
+      else if (char === "," && depth === 0) {
+        parts.push(text.slice(start, i).trim());
+        start = i + 1;
+      }
+      if (depth < 0) return null;
+    }
+    if (quote || depth) return null;
+    parts.push(text.slice(start).trim());
+    return parts;
+  }
+
+  // Where the compound selector opening `text` at `from` ends.
+  function compoundEnd(text, from) {
+    let depth = 0;
+    let quote = "";
+    for (let i = from; i < text.length; i += 1) {
+      const char = text[i];
+      if (quote) {
+        if (char === quote) quote = "";
+      } else if (char === '"' || char === "'") quote = char;
+      else if (char === "(" || char === "[") depth += 1;
+      else if (char === ")" || char === "]") depth -= 1;
+      else if (!depth && /[\s>+~]/.test(char)) return i;
+    }
+    return text.length;
+  }
+
+  // `selector` matching inside the drawing `scope` only, or "" to drop it.
+  // `previous` is the drawing's id before it was given `scope`.
+  function scopedSelector(selector, previous, scope) {
+    if (!selector || PAGE_SELECTOR.test(selector)) return "";
+    let rest = null;
+    if (
+      previous &&
+      selector.startsWith(`#${previous}`) &&
+      !/^[\w-]/.test(selector.slice(previous.length + 1))
+    )
+      rest = selector.slice(previous.length + 1);
+    else if (/^svg(?![\w|-])/i.test(selector)) rest = selector.slice(3);
+    if (rest !== null) {
+      // The drawing itself, unless a sibling combinator follows it: its
+      // siblings are the page's.
+      const after = rest.slice(compoundEnd(rest, 0)).trimStart();
+      if (!after.startsWith("+") && !after.startsWith("~"))
+        return `#${scope}${rest}`;
+    }
+    return `#${scope} ${selector}`;
+  }
+
+  function declarations(style, renames) {
+    const out = [];
+    for (let i = 0; i < style.length; i += 1) {
+      const name = String(style[i] || "");
+      let value = String(style.getPropertyValue(name) || "").trim();
+      if (!PROPERTY_NAME.test(name) || !value || VALUE_BOUNDARY.test(value))
+        continue;
+      if (ANIMATION_PROPERTIES.has(name.toLowerCase()))
+        value = value
+          .split(/([\s,]+)/)
+          .map((token) => renames.get(token) || token)
+          .join("");
+      const important =
+        style.getPropertyPriority(name) === "important" ? " !important" : "";
+      out.push(`${name}: ${value}${important};`);
+    }
+    return out.join(" ");
+  }
+
+  // Every @keyframes name in the sheet, with the name it takes: the
+  // drawing's id and the name it had before any earlier drawing's id (a
+  // saved drawing is scoped again each time it is shown).
+  function keyframesNames(rules, previous, scope, renames, depth = 0) {
+    for (const rule of rules) {
+      if (rule.type === KEYFRAMES_RULE && KEYFRAMES_NAME.test(rule.name)) {
+        const name =
+          previous && rule.name.startsWith(`${previous}-`)
+            ? rule.name.slice(previous.length + 1)
+            : rule.name;
+        renames.set(rule.name, `${scope}-${name}`);
+      } else if (
+        (rule.type === MEDIA_RULE || rule.type === SUPPORTS_RULE) &&
+        depth < MAX_RULE_DEPTH
+      )
+        keyframesNames([...rule.cssRules], previous, scope, renames, depth + 1);
+    }
+    return renames;
+  }
+
+  function scopedRules(rules, previous, scope, renames, depth = 0) {
+    const out = [];
+    for (const rule of rules) {
+      if (rule.type === STYLE_RULE) {
+        const selectorText = String(rule.selectorText || "");
+        const parts = CSS_BOUNDARY.test(selectorText)
+          ? null
+          : selectorList(selectorText);
+        const selectors = (parts || [])
+          .map((part) => scopedSelector(part, previous, scope))
+          .filter(Boolean);
+        const body = declarations(rule.style, renames);
+        if (selectors.length && body)
+          out.push(`${selectors.join(", ")} { ${body} }`);
+      } else if (
+        (rule.type === MEDIA_RULE || rule.type === SUPPORTS_RULE) &&
+        depth < MAX_RULE_DEPTH
+      ) {
+        const media = rule.type === MEDIA_RULE;
+        const condition = String(
+          (media ? rule.media?.mediaText : rule.conditionText) || "",
+        ).trim();
+        if (!condition || CSS_BOUNDARY.test(condition)) continue;
+        const inner = scopedRules(
+          [...rule.cssRules],
+          previous,
+          scope,
+          renames,
+          depth + 1,
+        );
+        if (inner.length)
+          out.push(
+            `@${media ? "media" : "supports"} ${condition} { ${inner.join(" ")} }`,
+          );
+      } else if (rule.type === KEYFRAMES_RULE && renames.has(rule.name)) {
+        const frames = [...rule.cssRules]
+          .map((frame) => {
+            const keys = String(frame.keyText || "")
+              .split(",")
+              .map((key) => key.trim());
+            const body = declarations(frame.style, new Map());
+            return keys.every((key) => KEYFRAME_SELECTOR.test(key)) && body
+              ? `${keys.join(", ")} { ${body} }`
+              : "";
+          })
+          .filter(Boolean);
+        out.push(
+          `@keyframes ${renames.get(rule.name)} { ${frames.join(" ")} }`,
+        );
+      }
+    }
+    return out;
+  }
+
+  // The sheet `text` rebuilt to style the drawing `scope` only, or null to
+  // drop it.
+  function scopedSheet(text, previous, scope) {
+    const rules = parsedRules(text);
+    if (!rules) return null;
+    const renames = keyframesNames(rules, previous, scope, new Map());
+    const out = scopedRules(rules, previous, scope, renames).join("\n");
+    return out && !UNSAFE_CSS.test(out) ? out : null;
+  }
+
+  // Gives the drawing `root` a fresh id and rebuilds its style sheets to
+  // style it alone.
+  function scopeDrawingStyles(root) {
+    const previous = String(root.getAttribute("id") || "");
+    const scope = newDrawingId();
+    root.setAttribute("id", scope);
+    for (const element of [...root.getElementsByTagName("*")]) {
+      if (element.localName.toLowerCase() !== "style") continue;
+      const text = scopedSheet(element.textContent || "", previous, scope);
+      if (text === null) element.remove();
+      else element.textContent = text;
+    }
+    return root;
+  }
+
+  // The markup's SVG drawing parsed as XML into a document of its own, never
+  // the page's, or null when the markup is not an SVG drawing.
+  function parsedDrawing(markup) {
     const doc = new DOMParser().parseFromString(
       String(markup || ""),
       "image/svg+xml",
@@ -665,14 +923,58 @@
       doc.getElementsByTagName("parsererror").length
     )
       return null;
-    return document.importNode(cleanSvgTree(root), true);
+    return root;
+  }
+
+  // An SVG element built from markup by the XML parser (never as HTML), with
+  // anything that could act stripped and its styles confined to itself,
+  // ready to insert into the page. Every drawing a page shows inline is made
+  // here.
+  function svgNodeFromMarkup(markup) {
+    const root = parsedDrawing(markup);
+    if (!root) return null;
+    return document.importNode(scopeDrawingStyles(cleanSvgTree(root)), true);
+  }
+
+  // `read(svg)` on the markup's drawing in a document of its own, for code
+  // that measures or rewrites markup it hands on as text (exports, saved
+  // pictures); null when the markup is not an SVG drawing. What `read` is
+  // given never enters the page: svgNodeFromMarkup makes what does.
+  function readSvgMarkup(markup, read) {
+    const root = parsedDrawing(markup);
+    return root ? read(root) : null;
+  }
+
+  // A drawing as an image: the markup cleaned as svgNodeFromMarkup cleans
+  // it, then shown by an <img> from a blob: address. An image runs no script
+  // and loads nothing, and the drawing's own styles and identifiers stay
+  // inside it, so many drawings can share a page without touching it or one
+  // another. Null when the markup is not an SVG drawing.
+  function svgImageFromMarkup(markup, alt = "") {
+    const node = svgNodeFromMarkup(markup);
+    if (!node) return null;
+    const url = URL.createObjectURL(
+      new Blob([new XMLSerializer().serializeToString(node)], {
+        type: "image/svg+xml",
+      }),
+    );
+    const image = document.createElement("img");
+    image.alt = String(alt || "");
+    image.decoding = "async";
+    const release = () => URL.revokeObjectURL(url);
+    image.addEventListener("load", release, { once: true });
+    image.addEventListener("error", release, { once: true });
+    image.src = url;
+    return image;
   }
 
   window.MIDENA_RENDERED = {
     applySvgInteractions,
     discoverTargets,
     makeElementId,
+    readSvgMarkup,
     safeLinkUrl,
+    svgImageFromMarkup,
     svgNodeFromMarkup,
   };
 })();

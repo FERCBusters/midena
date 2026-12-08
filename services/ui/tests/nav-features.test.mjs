@@ -20,7 +20,13 @@ const keys = (cfg, me) =>
 test("administrators see every link", async (t) => {
   const cfg = await config(t);
   const me = cfg.mapMe({ username: "admin", effective_role: "admin" });
-  assert.deepEqual(keys(cfg, me), ["diagrams", "folders", "tags", "admin"]);
+  assert.deepEqual(keys(cfg, me), [
+    "diagrams",
+    "folders",
+    "templates",
+    "tags",
+    "admin",
+  ]);
 });
 
 test("folder managers see folders; other accounts see diagrams only", async (t) => {
@@ -30,14 +36,19 @@ test("folder managers see folders; other accounts see diagrams only", async (t) 
     effective_role: "normal",
     permissions: ["diagram.read_private", "folder.manage"],
   });
-  assert.deepEqual(keys(cfg, managing), ["diagrams", "folders"]);
+  assert.deepEqual(keys(cfg, managing), ["diagrams", "folders", "templates"]);
   for (const permissions of [[], ["diagram.write", "diagram.comment"], null]) {
     const me = cfg.mapMe({
       username: "member",
       effective_role: "normal",
       permissions,
     });
-    assert.deepEqual(keys(cfg, me), ["diagrams"], String(permissions));
+    // Every account starts diagrams from templates.
+    assert.deepEqual(
+      keys(cfg, me),
+      ["diagrams", "templates"],
+      String(permissions),
+    );
   }
   // The flags the pages read follow the permissions too.
   const writer = cfg.mapMe({

@@ -166,6 +166,10 @@ def test_body_limits_by_route():
     assert hooks.body_limit("/v1/folders") == mosp_hooks.MAX_BODY
     assert hooks.body_limit("/v1/diagrams") == mosp_hooks.MAX_DIAGRAM_BODY
     assert hooks.body_limit("/v1/diagrams/x/save") == mosp_hooks.MAX_DIAGRAM_BODY
+    assert hooks.body_limit("/v1/diagrams/x/draft") == mosp_hooks.MAX_DIAGRAM_BODY
+    assert hooks.body_limit("/v1/templates") == mosp_hooks.MAX_DIAGRAM_BODY
+    assert hooks.body_limit("/v1/templates/x") == mosp_hooks.MAX_BODY
+    assert hooks.body_limit("/v1/diagrams/x/drafts") == mosp_hooks.MAX_BODY
     assert hooks.body_limit("/v1/diagrams/x/comments") == mosp_hooks.MAX_BODY
     assert (
         hooks.body_limit("/v1/diagrams/x/export/google-drive")

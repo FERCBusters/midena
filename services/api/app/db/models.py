@@ -23,6 +23,7 @@ from mosp.db.accounts import (
 )
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -34,6 +35,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.diagram_types import diagram_type_check
 from app.db.session import Base
 
 # -----------------------------------------------------------------------------
@@ -137,8 +139,10 @@ class UserPreference(Base):
     auto_apply_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True
     )
+    # The source editor shows beside the preview unless the account chose
+    # to start with it hidden.
     diagram_source_collapsed_by_default: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True
+        Boolean, nullable=False, default=False
     )
     diagram_sidebar_collapsed_by_default: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True
@@ -256,6 +260,10 @@ class Diagram(Base):
     visibility: Mapped[str] = mapped_column(
         String(32), nullable=False, default="private", index=True
     )
+    # Whether an API token (another application, such as KEEN) may list and
+    # read this diagram, as the token's account can. Off unless the owner
+    # opts in; separate from public links and embedding.
+    api_access: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     folder_id: Mapped[int | None] = mapped_column(
         ForeignKey("folders.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -501,6 +509,151 @@ class GlobalDiagramChrome(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utc_now_naive, onupdate=utc_now_naive, nullable=False
+    )
+
+
+class DiagramDraft(Base):
+    """One person's unsaved work on one diagram, kept while they edit and
+    replaced by every autosave (app.api.routes.drafts). Private to its author:
+    every query names the author as well as the diagram, administrators
+    included. A save of a version removes it; the maintenance sweep removes
+    one untouched for DRAFT_RETENTION_DAYS."""
+
+    __tablename__ = "diagram_drafts"
+
+    id: Mapped[Uuid] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    diagram_id: Mapped[int] = mapped_column(
+        ForeignKey("diagrams.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[Uuid] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # The version the editor content descends from.
+    base_version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    diagram_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    # The editor content: BPMN XML, sequence or flowchart text, or a canvas's
+    # mxGraph model, validated as a save validates it.
+    source_text: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utc_now_naive, nullable=False, index=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint("diagram_id", "user_id", name="uq_diagram_draft_user"),
+        CheckConstraint(
+            "base_version_number >= 1", name="ck_diagram_drafts_base_version"
+        ),
+        CheckConstraint(diagram_type_check(), name="ck_diagram_drafts_type"),
+    )
+
+
+class DiagramTemplate(Base):
+    """A starting point for new diagrams, managed by the installation's
+    holders of template.manage (app.api.routes.templates) and read by every
+    signed-in account. Its source passed the validators diagram creation
+    uses; its preview SVG is stored only after sanitise_svg."""
+
+    __tablename__ = "diagram_templates"
+
+    id: Mapped[Uuid] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    diagram_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    source_text: Mapped[str] = mapped_column(Text, nullable=False)
+    svg_xml: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by_user_id: Mapped[Uuid | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utc_now_naive, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utc_now_naive, onupdate=utc_now_naive, nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint(diagram_type_check(), name="ck_diagram_templates_type"),
+    )
+
+
+class AiRequest(Base):
+    """One request for AI generation that reached the provider, as
+    app.services.ai_history records it: what was sent, what came back and
+    how it ended. Its owner and administrators read it; its owner deletes it;
+    the retention sweep removes it once it is older than the period
+    AiHistorySettings sets. Every text is stored cleaned and clipped."""
+
+    __tablename__ = "ai_requests"
+
+    id: Mapped[Uuid] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[Uuid] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    diagram_id: Mapped[int | None] = mapped_column(
+        ForeignKey("diagrams.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    diagram_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    # The earlier chat turns sent with the prompt, as [{role, content}].
+    earlier_messages: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    # The diagram source sent to the provider, if any.
+    current_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The code returned to the browser, or what the model wrote when MIDENA
+    # refused it.
+    answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    # ok: code returned; refused: the provider answered and MIDENA refused
+    # the answer; failed: the provider could not be reached or refused.
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    # MIDENA's own message for a refusal or failure, never a provider body.
+    detail: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utc_now_naive, nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "outcome IN ('ok', 'refused', 'failed')", name="ck_ai_requests_outcome"
+        ),
+        CheckConstraint("tokens IS NULL OR tokens > 0", name="ck_ai_requests_tokens"),
+        CheckConstraint("duration_ms >= 0", name="ck_ai_requests_duration"),
+        Index("ix_ai_requests_user_created", "user_id", "created_at"),
+        Index("ix_ai_requests_created", "created_at"),
+    )
+
+
+class AiHistorySettings(Base):
+    """How long AI requests are kept: one row (id 1), which 0005_ai_history
+    creates. No retention keeps them until their owner deletes them."""
+
+    __tablename__ = "ai_history_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utc_now_naive, nullable=False
+    )
+    updated_by_user_id: Mapped[Uuid | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_ai_history_settings_singleton"),
+        CheckConstraint(
+            "retention_days IS NULL OR (retention_days >= 1 AND retention_days <= 3650)",
+            name="ck_ai_history_settings_retention_days",
+        ),
     )
 
 

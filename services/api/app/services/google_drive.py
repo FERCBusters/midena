@@ -28,6 +28,7 @@ from joserfc.jwk import RSAKey
 from mosp.security.json_shape import decode_json
 
 from app.core.config import settings
+from app.services.outbound import client_options
 
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 UPLOAD_URL = (
@@ -123,12 +124,7 @@ def _bounded_json(response: httpx.Response) -> dict[str, Any]:
 
 
 def _client() -> httpx.Client:
-    return httpx.Client(
-        timeout=httpx.Timeout(settings.google_drive_timeout_seconds),
-        follow_redirects=False,
-        verify=True,
-        trust_env=False,
-    )
+    return httpx.Client(**client_options(settings.google_drive_timeout_seconds))
 
 
 def _access_token(client: httpx.Client) -> str:

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 import secrets
+import time
 import uuid
 from datetime import timedelta
 from functools import partial
@@ -14,9 +16,10 @@ from fastapi import Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from mosp import host
 from mosp.api.routing import Router
-from mosp.core.datetime_utils import utc_now_naive
+from mosp.core.datetime_utils import iso_or_none, utc_now_naive
 from mosp.core.identifiers import try_uuid
 from mosp.core.valkey import get_valkey
+from mosp.security import api_tokens
 from mosp.security.auth import require_admin, require_authenticated
 from mosp.security.permissions import has_permission
 from mosp.security.rate_limit import sliding_window_allow
@@ -51,17 +54,25 @@ from app.api.payloads import (
     FolderCreatePayload,
     FolderUpdatePayload,
     GoogleDriveExportPayload,
+    normalise_visibility,
 )
 from app.core.config import settings
+from app.core.diagram_types import (
+    AI_DIAGRAM_TYPES,
+    AI_TYPE_ERROR,
+    normalise_diagram_type,
+)
 from app.core.features import is_enabled, require_feature
 from app.db.models import (
     Diagram,
     DiagramComment,
+    DiagramDraft,
     DiagramEntityLink,
     DiagramLock,
     DiagramMetadataLink,
     DiagramShare,
     DiagramTag,
+    DiagramTemplate,
     DiagramVersion,
     Folder,
     GlobalDiagramChrome,
@@ -69,16 +80,25 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.security.permissions import (
+    PERM_DIAGRAM_AI,
     PERM_DIAGRAM_COMMENT,
     PERM_DIAGRAM_EXPORT,
     PERM_DIAGRAM_READ_PRIVATE,
     PERM_DIAGRAM_WRITE,
     PERM_FOLDER_MANAGE,
 )
-from app.services import google_drive
+from app.services import ai_history, google_drive
+from app.services.canvas_xml import (
+    DEFAULT_CANVAS_XML,
+    CanvasError,
+    drawio_file,
+    validate_canvas_xml,
+)
 from app.services.diagram_ai import (
     DiagramAIError,
     generate_diagram_code,
+    sent_source,
+    sent_turns,
 )
 from app.services.diagram_ai import (
     ai_status as diagram_ai_status,
@@ -333,47 +353,17 @@ def _validate_rendered_svg_for_save(svg: str | None, diagram_label: str) -> str:
 
 
 def _normalize_diagram_type(value: str | None) -> str:
-    raw = str(value or "bpmn").strip().lower()
-    aliases = {
-        "bpmn": "bpmn",
-        "bpmn-js": "bpmn",
-        "sequence": "sequence",
-        "web-sequence": "sequence",
-        "web_sequence": "sequence",
-        "websequencediagram": "sequence",
-        "websequencediagrams": "sequence",
-        "wsd": "sequence",
-        "flowchart": "flowchart",
-        "flow": "flowchart",
-        "mermaid-flowchart": "flowchart",
-        "mermaid_flowchart": "flowchart",
-    }
-    if raw not in aliases:
-        raise HTTPException(
-            status_code=400, detail="diagram_type must be bpmn, sequence, or flowchart"
-        )
-    return aliases[raw]
+    try:
+        return normalise_diagram_type(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
 def _normalize_visibility(value: str | None) -> str:
-    if value is None:
-        return "private"
-    raw = str(value or "private").strip().lower().replace("-", "_")
-    aliases = {
-        "private": "private",
-        "private_to_me": "private",
-        "me": "private",
-        "owner": "private",
-        "internal": "internal",
-        "private_internal": "internal",
-        "authenticated": "internal",
-        "public": "public",
-    }
-    if raw not in aliases:
-        raise HTTPException(
-            status_code=400, detail="visibility must be private, internal, or public"
-        )
-    return aliases[raw]
+    try:
+        return normalise_visibility(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
 def _diagram_visibility(row: Diagram) -> str:
@@ -411,12 +401,74 @@ def _validate_text_source(text: str | None, label: str) -> str:
     return value
 
 
+# Statement words Mermaid's sequence syntax reads as a participant's links,
+# menu or properties ("details" reads an element of the page by its id), and
+# "click", which no sequence diagram has. The shared converter
+# (services/ui/public/pages/mermaid-source.js) drops each; the server keeps
+# none of them.
+_SEQUENCE_LINK_WORDS = ("links", "link", "properties", "details", "click")
+# A part of every arrow the converter reads. A line whose text before its
+# first colon holds one is a message, so a participant may be called "Links
+# Service".
+_SEQUENCE_ARROW_PARTS = (
+    "->",
+    "<-",
+    "-x",
+    "-X",
+    "-)",
+    "x-",
+    "X-",
+    "-|",
+    "-\\",
+    "-/",
+    "/|-",
+    "\\|-",
+    "//-",
+    "\\\\-",
+    "-#",
+)
+
+
+def _is_sequence_link_statement(line: str) -> bool:
+    """A line Mermaid reads as `link`, `links`, `properties`, `details` or
+    `click`: the word, a space, and no arrow before the first colon. Plain
+    searches over the one line."""
+    stripped = line.strip()
+    lower = stripped[:11].lower()
+    for word in _SEQUENCE_LINK_WORDS:
+        if lower.startswith(word) and stripped[len(word) : len(word) + 1] in (
+            " ",
+            "\t",
+        ):
+            colon = stripped.find(":")
+            if colon < 0:
+                return True
+            head = stripped[:colon]
+            return not any(part in head for part in _SEQUENCE_ARROW_PARTS)
+    return False
+
+
 def _validate_sequence_text(text: str | None) -> str:
     value = _validate_text_source(text, "Sequence diagram")
     if _has_markup_tag(value):
         raise HTTPException(
             status_code=400,
             detail="HTML markup is not allowed in sequence diagram code",
+        )
+    # Mermaid applies a %%{ … }%% directive wherever it stands; MIDENA sets
+    # the configuration itself.
+    if "%%{" in value:
+        raise HTTPException(
+            status_code=400,
+            detail="Configuration directives are not allowed in sequence diagram code",
+        )
+    if any(_is_sequence_link_statement(line) for line in value.splitlines()):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Participant links, menus and properties are not allowed in "
+                "sequence diagram code"
+            ),
         )
     return value
 
@@ -425,24 +477,95 @@ def _validate_flowchart_text(text: str | None) -> str:
     return _validate_text_source(text, "Flowchart")
 
 
-def _source_for_create(payload: DiagramCreatePayload) -> tuple[str, str, str | None]:
-    diagram_type = _normalize_diagram_type(payload.diagram_type)
+def _validate_canvas_xml(xml: str | None) -> str:
+    """A canvas's mxGraph model, held to app.services.canvas_xml's allowlist
+    within the bound every diagram XML document has."""
+    try:
+        return validate_canvas_xml(xml, max_bytes=MAX_XML_BYTES)
+    except CanvasError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+DEFAULT_SOURCES = {
+    "bpmn": DEFAULT_BPMN_XML,
+    "sequence": DEFAULT_SEQUENCE_TEXT,
+    "flowchart": DEFAULT_FLOWCHART_TEXT,
+    "canvas": DEFAULT_CANVAS_XML,
+}
+_SAVE_LABELS = {
+    "sequence": "sequence diagram",
+    "flowchart": "flowchart",
+    "canvas": "canvas",
+}
+# The fields a creation can give its source in: none goes with a template.
+_CREATE_SOURCE_FIELDS = (
+    "bpmn_xml",
+    "sequence_text",
+    "flowchart_text",
+    "source_text",
+    "svg_xml",
+)
+
+
+def _validate_source(diagram_type: str, source: str | None) -> str:
+    """Source of one type through that type's validator: the one dispatch
+    for creation, saves, drafts and templates."""
     if diagram_type == "sequence":
-        source = payload.sequence_text or payload.source_text or DEFAULT_SEQUENCE_TEXT
-        return (
-            diagram_type,
-            _validate_sequence_text(source),
-            _validate_svg_xml(payload.svg_xml),
-        )
+        return _validate_sequence_text(source)
     if diagram_type == "flowchart":
-        source = payload.flowchart_text or payload.source_text or DEFAULT_FLOWCHART_TEXT
-        return (
-            diagram_type,
-            _validate_flowchart_text(source),
-            _validate_svg_xml(payload.svg_xml),
+        return _validate_flowchart_text(source)
+    if diagram_type == "canvas":
+        return _validate_canvas_xml(source)
+    return _validate_bpmn_xml(source)
+
+
+def _source_from_template(
+    db: Session, payload: DiagramCreatePayload
+) -> tuple[str, str, str | None]:
+    """Version 1 of a diagram created from a template: the template's type,
+    source and preview, validated again as typed source would be."""
+    if any(getattr(payload, field) is not None for field in _CREATE_SOURCE_FIELDS):
+        raise HTTPException(
+            status_code=400,
+            detail="Start from a template or give the diagram's source, not both",
         )
-    source = payload.bpmn_xml or payload.source_text or DEFAULT_BPMN_XML
-    return diagram_type, _validate_bpmn_xml(source), _validate_svg_xml(payload.svg_xml)
+    template = db.get(DiagramTemplate, payload.template_id)
+    if template is None:
+        raise HTTPException(status_code=400, detail="Unknown template")
+    diagram_type = _normalize_diagram_type(template.diagram_type)
+    if (
+        "diagram_type" in payload.model_fields_set
+        and payload.diagram_type != diagram_type
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="The diagram type differs from the template's type",
+        )
+    return (
+        diagram_type,
+        _validate_source(diagram_type, template.source_text),
+        _validate_svg_xml(template.svg_xml),
+    )
+
+
+def _source_for_create(
+    db: Session, payload: DiagramCreatePayload
+) -> tuple[str, str, str | None]:
+    if payload.template_id is not None:
+        return _source_from_template(db, payload)
+    diagram_type = _normalize_diagram_type(payload.diagram_type)
+    typed = {
+        "sequence": payload.sequence_text,
+        "flowchart": payload.flowchart_text,
+        "bpmn": payload.bpmn_xml,
+        "canvas": None,
+    }[diagram_type]
+    source = typed or payload.source_text or DEFAULT_SOURCES[diagram_type]
+    return (
+        diagram_type,
+        _validate_source(diagram_type, source),
+        _validate_svg_xml(payload.svg_xml),
+    )
 
 
 def _source_for_save(
@@ -451,25 +574,25 @@ def _source_for_save(
     diagram_type = _normalize_diagram_type(payload.diagram_type or fallback_type)
     if diagram_type == "sequence":
         source = payload.sequence_text or payload.source_text or payload.bpmn_xml
-        return (
-            diagram_type,
-            _validate_sequence_text(source),
-            _validate_rendered_svg_for_save(payload.svg_xml, "sequence diagram"),
-        )
-    if diagram_type == "flowchart":
+    elif diagram_type == "flowchart":
         source = (
             payload.flowchart_text
             or payload.source_text
             or payload.bpmn_xml
             or DEFAULT_FLOWCHART_TEXT
         )
-        return (
-            diagram_type,
-            _validate_flowchart_text(source),
-            _validate_rendered_svg_for_save(payload.svg_xml, "flowchart"),
-        )
-    source = payload.bpmn_xml or payload.source_text
-    return diagram_type, _validate_bpmn_xml(source), _validate_svg_xml(payload.svg_xml)
+    elif diagram_type == "canvas":
+        source = payload.source_text
+    else:
+        source = payload.bpmn_xml or payload.source_text
+    source_text = _validate_source(diagram_type, source)
+    if diagram_type == "bpmn":
+        return diagram_type, source_text, _validate_svg_xml(payload.svg_xml)
+    return (
+        diagram_type,
+        source_text,
+        _validate_rendered_svg_for_save(payload.svg_xml, _SAVE_LABELS[diagram_type]),
+    )
 
 
 def _version_source(row: DiagramVersion | None, diagram_type: str | None) -> str:
@@ -494,6 +617,10 @@ def _version_source(row: DiagramVersion | None, diagram_type: str | None) -> str
             or row.bpmn_xml
             or DEFAULT_FLOWCHART_TEXT
         )
+    if normalized_type == "canvas":
+        if not row:
+            return DEFAULT_CANVAS_XML
+        return row.source_text or row.bpmn_xml or DEFAULT_CANVAS_XML
     if not row:
         return DEFAULT_BPMN_XML
     return row.bpmn_xml or row.source_text or DEFAULT_BPMN_XML
@@ -506,17 +633,24 @@ def _version_text_columns(diagram_type: str, source_text: str) -> dict[str, str 
     }
 
 
-def _source_download(diagram: Diagram, ver: DiagramVersion | None) -> Response:
-    """A diagram's source as an attachment, typed so no browser runs it."""
+def _source_file(diagram: Diagram, ver: DiagramVersion | None) -> tuple[str, str, str]:
+    """A diagram's source as a file: its text, extension and media type. A
+    canvas leaves as a draw.io file holding its one page."""
     diagram_type = diagram.diagram_type or "bpmn"
     if diagram_type == "flowchart":
-        source, ext, media = _version_source(ver, "flowchart"), "mmd", "text/plain"
-    elif diagram_type == "sequence":
-        source, ext, media = _version_source(ver, "sequence"), "wsd", "text/plain"
-    else:
-        # XML can carry XHTML a browser would run, so it is never served as
-        # XML; the file keeps its .bpmn name.
-        source, ext, media = _version_source(ver, "bpmn"), "bpmn", "application/xml"
+        return _version_source(ver, "flowchart"), "mmd", "text/plain"
+    if diagram_type == "sequence":
+        return _version_source(ver, "sequence"), "wsd", "text/plain"
+    if diagram_type == "canvas":
+        return drawio_file(_version_source(ver, "canvas")), "drawio", "application/xml"
+    return _version_source(ver, "bpmn"), "bpmn", "application/xml"
+
+
+def _source_download(diagram: Diagram, ver: DiagramVersion | None) -> Response:
+    """A diagram's source as an attachment, typed so no browser runs it: XML
+    can carry XHTML a browser would run, so it is never served as XML, and
+    the file keeps its .bpmn or .drawio name."""
+    source, ext, media = _source_file(diagram, ver)
     return Response(
         source,
         media_type=attachment_media_type(media),
@@ -572,8 +706,13 @@ def _require_perm(db: Session, user: User, code: str, label: str) -> None:
         raise HTTPException(status_code=403, detail=f"{label} permission required")
 
 
-def _diagram_query_for_user(db: Session, user: User):
+def _diagram_query_for_user(db: Session, user: User, *, api_token: bool = False):
+    """The diagrams ``user`` may read. Through an API token (another
+    application acting as the account), only those whose owner allowed API
+    access: the routes in route_policy.TOKEN_READS pass ``api_token``."""
     qry = db.query(Diagram)
+    if api_token:
+        qry = qry.filter(Diagram.api_access.is_(True))
     if _can_read_private(db, user):
         return qry
     shared_ids = db.query(DiagramShare.diagram_id).filter(
@@ -586,6 +725,11 @@ def _diagram_query_for_user(db: Session, user: User):
             Diagram.id.in_(shared_ids),
         )
     )
+
+
+def _via_api_token(request: Request) -> bool:
+    """Whether an API token, not a browser session, verified the request."""
+    return api_tokens.verified_token(request) is not None
 
 
 def _can_manage_sharing(db: Session, diagram: Diagram, user: User) -> bool:
@@ -661,8 +805,9 @@ def _get_diagram(
     *,
     require_write: bool = False,
     for_update: bool = False,
+    api_token: bool = False,
 ) -> Diagram:
-    qry = _diagram_query_for_user(db, user).filter(
+    qry = _diagram_query_for_user(db, user, api_token=api_token).filter(
         Diagram.uuid == _parse_diagram_uuid(diagram_ref)
     )
     if for_update:
@@ -785,6 +930,7 @@ def _diagram_summary(db: Session, row: Diagram) -> dict:
         "folder_id": str(row.folder.uuid) if row.folder else None,
         "folder_name": row.folder.name if row.folder else None,
         "visibility": _diagram_visibility(row),
+        "api_access": row.api_access,
         "public_token": row.public_token if public else None,
         "tags": list(row.tags or []),
         "current_version_id": row.current_version_id,
@@ -892,6 +1038,7 @@ def _diagram_detail(
 ) -> dict:
     data = _diagram_summary(db, row)
     ver = _current_version(db, row)
+    lock = _active_lock(db, row)
     chrome = _chrome(db)
     public = _is_public_diagram(db, row)
     data.update(
@@ -918,7 +1065,12 @@ def _diagram_detail(
                 chrome.theme_settings if chrome else None
             ),
             "can_delete": _can_delete_diagram(db, row, user),
+            # Sharing and API access belong to the author and administrators.
+            "can_manage_sharing": _can_manage_sharing(db, row, user),
             "can_write": _can_write_diagram(db, row, user),
+            # The editor keeps its own lock alive and stands back from
+            # another's.
+            "lock_held_by_me": lock is not None and lock.user_id == user.id,
         }
     )
     if include_xml:
@@ -1167,6 +1319,7 @@ def delete_folder(
 
 @router.get("/v1/diagrams")
 def list_diagrams(
+    request: Request,
     q: Annotated[str | None, Query(max_length=200)] = None,
     folder_id: uuid.UUID | None = None,
     unfiled: bool = False,
@@ -1178,7 +1331,7 @@ def list_diagrams(
     user: User = Depends(require_authenticated),
     db: Session = Depends(get_db),
 ):
-    qry = _diagram_query_for_user(db, user)
+    qry = _diagram_query_for_user(db, user, api_token=_via_api_token(request))
     if unfiled and folder_id is not None:
         raise HTTPException(
             status_code=400, detail="Choose a folder or unfiled diagrams, not both"
@@ -1372,14 +1525,26 @@ def search_users(
     return {"items": [{"id": row.id, "username": row.username} for row in rows]}
 
 
+def _may_generate_with_ai(db: Session, user: User) -> bool:
+    """Whether the account may ask for AI generation: the same permissions
+    _generate_ai_diagram_code requires."""
+    if _effective_role(db, user) == ROLE_ADMIN:
+        return True
+    return has_permission(db, user, PERM_DIAGRAM_WRITE) and has_permission(
+        db, user, PERM_DIAGRAM_AI
+    )
+
+
 @router.get("/v1/diagram-ai/status")
 def get_diagram_ai_status(
-    _: User = Depends(require_authenticated), db: Session = Depends(get_db)
+    user: User = Depends(require_authenticated), db: Session = Depends(get_db)
 ):
     status = diagram_ai_status()
     if not is_enabled("ai_generation", db):
         status = {**status, "enabled": False, "model": None}
-    return status
+    # The UI offers AI only to accounts that may use it; the generate routes
+    # check again.
+    return {**status, "allowed": status["enabled"] and _may_generate_with_ai(db, user)}
 
 
 def take_rate_limit(
@@ -1401,6 +1566,8 @@ def _ai_rate_limit_id(user: User) -> str:
     return f"diagram_ai:user:{user.id}"
 
 
+# Words that open a sequence statement and seldom open a line of prose, and
+# arrows, for telling an AI answer that is sequence code from prose.
 _SEQUENCE_KEYWORDS = (
     "sequencediagram",
     "participant",
@@ -1417,6 +1584,16 @@ _SEQUENCE_KEYWORDS = (
     "break",
     "rect",
     "end",
+    "activate",
+    "deactivate",
+    "autonumber",
+    "destroy",
+)
+_SEQUENCE_AI_ARROWS = ("->", "<-", "<>", "-x", "-)")
+# A line opening a Mermaid flowchart, as the editor reads one (diagram.js
+# normaliseFlowchartSourceForMermaid). Anchored, with no nested quantifiers.
+_FLOWCHART_DIRECTIVE = re.compile(
+    r"^[ \t]*(?:flowchart|graph)\b", re.IGNORECASE | re.MULTILINE
 )
 
 
@@ -1427,26 +1604,24 @@ def _validate_ai_generated_code(diagram_type: str, code: str) -> str:
             status_code=502, detail="The AI provider returned empty diagram code"
         )
     if diagram_type == "flowchart":
-        if not value.lower().startswith(("flowchart", "graph")):
+        if not _FLOWCHART_DIRECTIVE.search(value):
             # MIDENA can render a bare edge list by prefixing a directive client-side,
             # but saved AI output should be a complete, portable Mermaid document.
+            # A directive after front matter or %% settings already makes one.
             value = f"flowchart LR\n{value}"
-        return _validate_flowchart_text(value)
+        return _validate_source(diagram_type, value)
     if diagram_type == "sequence":
         looks_like_sequence = any(
             line.strip().lower().startswith(_SEQUENCE_KEYWORDS)
             for line in value.splitlines()
-        ) or any(arrow in value for arrow in ("->", "<>", "-x"))
+        ) or any(arrow in value for arrow in _SEQUENCE_AI_ARROWS)
         if not looks_like_sequence:
             raise HTTPException(
                 status_code=502,
                 detail="The AI provider returned text that does not look like sequence diagram code",
             )
-        return _validate_sequence_text(value)
-    raise HTTPException(
-        status_code=400,
-        detail="AI generation is only available for sequence diagrams and flowcharts",
-    )
+        return _validate_source(diagram_type, value)
+    raise HTTPException(status_code=400, detail=AI_TYPE_ERROR)
 
 
 def _generate_ai_diagram_code(
@@ -1457,18 +1632,27 @@ def _generate_ai_diagram_code(
     diagram: Diagram | None = None,
 ):
     _require_perm(db, user, PERM_DIAGRAM_WRITE, "Diagram write")
+    if not _may_generate_with_ai(db, user):
+        raise HTTPException(status_code=403, detail="AI generation permission required")
     diagram_type = _normalize_diagram_type(payload.diagram_type)
-    if diagram_type == "bpmn":
-        raise HTTPException(
-            status_code=400,
-            detail="AI generation is available for sequence diagrams and flowcharts",
-        )
+    if diagram_type not in AI_DIAGRAM_TYPES:
+        raise HTTPException(status_code=400, detail=AI_TYPE_ERROR)
     if not diagram_ai_status()["enabled"]:
         raise HTTPException(
             status_code=503, detail="AI diagram generation is not configured."
         )
+    current_source = payload.current_source
+    diagram_id = None
     if diagram is not None:
         _ensure_lock_allows_write(db, diagram, user)
+        diagram_id = diagram.id
+        if not current_source:
+            current_type = _normalize_diagram_type(diagram.diagram_type or diagram_type)
+            if current_type == diagram_type:
+                current_source = _version_source(
+                    _current_version(db, diagram), current_type
+                )
+    user_id = user.id
     # The request's session holds no transaction across the provider call.
     db.commit()
 
@@ -1492,18 +1676,28 @@ def _generate_ai_diagram_code(
     if not messages:
         raise HTTPException(status_code=400, detail="Prompt is required")
 
-    current_source = payload.current_source
-    if not current_source and diagram is not None:
-        current_type = _normalize_diagram_type(diagram.diagram_type or diagram_type)
-        if current_type == diagram_type:
-            current_source = _version_source(
-                _current_version(db, diagram), current_type
-            )
+    started = time.monotonic()
+
+    def remember(outcome: str, **outcome_fields) -> None:
+        """Record this request in the AI history, once, in its own
+        transaction: what the provider was sent, and how it ended."""
+        ai_history.record(
+            db,
+            user_id=user_id,
+            diagram_id=diagram_id,
+            diagram_type=diagram_type,
+            turns=sent_turns(messages),
+            current_source=sent_source(current_source),
+            model=settings.ai_model.strip(),
+            outcome=outcome,
+            duration_ms=round((time.monotonic() - started) * 1000),
+            **outcome_fields,
+        )
 
     try:
         # Sync route: database work stays off the event loop, and the
         # provider call runs on it.
-        code = anyio.from_thread.run(
+        answer = anyio.from_thread.run(
             partial(
                 generate_diagram_code,
                 diagram_type=diagram_type,
@@ -1512,9 +1706,25 @@ def _generate_ai_diagram_code(
             )
         )
     except DiagramAIError as exc:
+        remember(
+            "refused" if exc.answered else "failed",
+            answer=exc.answer,
+            detail=str(exc),
+            tokens=exc.tokens,
+        )
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception:
+        remember("failed", detail="MIDENA could not complete the request.")
+        raise
 
-    code = _validate_ai_generated_code(diagram_type, code)
+    try:
+        code = _validate_ai_generated_code(diagram_type, answer.code)
+    except HTTPException as exc:
+        remember(
+            "refused", answer=answer.code, detail=str(exc.detail), tokens=answer.tokens
+        )
+        raise
+    remember("ok", answer=code, tokens=answer.tokens)
     return {"diagram_type": diagram_type, "code": code, "status": diagram_ai_status()}
 
 
@@ -1552,7 +1762,7 @@ def create_diagram(
 ):
     _require_perm(db, user, PERM_DIAGRAM_WRITE, "Diagram write")
     folder = _named_folder(db, payload.folder_id)
-    diagram_type, source_text, svg_xml = _source_for_create(payload)
+    diagram_type, source_text, svg_xml = _source_for_create(db, payload)
     visibility = _normalize_visibility(payload.visibility)
     _ensure_diagram_tags(db, payload.tags)
     diagram = Diagram(
@@ -1562,6 +1772,7 @@ def create_diagram(
         folder=folder,
         diagram_type=diagram_type,
         visibility=visibility,
+        api_access=payload.api_access,
         public_token=_new_public_token(),
         tags=payload.tags,
         header_text=(payload.header_text or None),
@@ -1724,10 +1935,12 @@ def clone_diagram(
 @router.get("/v1/diagrams/{diagram_ref}")
 def get_diagram(
     diagram_ref: str,
+    request: Request,
     user: User = Depends(require_authenticated),
     db: Session = Depends(get_db),
 ):
-    return _diagram_detail(db, _get_diagram(db, diagram_ref, user), user=user)
+    diagram = _get_diagram(db, diagram_ref, user, api_token=_via_api_token(request))
+    return _diagram_detail(db, diagram, user=user)
 
 
 @router.patch("/v1/diagrams/{diagram_ref}")
@@ -1755,6 +1968,14 @@ def update_diagram(
             # for good: making it public again issues new ones.
             diagram.public_token = _new_public_token()
         diagram.visibility = visibility
+    if payload.api_access is not None and payload.api_access != diagram.api_access:
+        # Letting other applications read a diagram is a sharing decision.
+        if not _can_manage_sharing(db, diagram, user):
+            raise HTTPException(
+                status_code=403,
+                detail="Only the diagram author or an admin can change API access",
+            )
+        diagram.api_access = payload.api_access
     if payload.tags is not None:
         diagram.tags = payload.tags
         _ensure_diagram_tags(db, diagram.tags)
@@ -1825,7 +2046,25 @@ def list_versions(
         .order_by(DiagramVersion.version_number.desc())
         .all()
     )
-    return {"items": [_version_to_dict(row) for row in rows]}
+    authors = _version_authors(db, rows)
+    return {
+        "items": [
+            {
+                **_version_to_dict(row),
+                "created_by_username": authors.get(row.created_by_user_id),
+            }
+            for row in rows
+        ]
+    }
+
+
+def _version_authors(db: Session, rows: list[DiagramVersion]) -> dict:
+    """The username of each version's author, in one query."""
+    ids = {row.created_by_user_id for row in rows if row.created_by_user_id}
+    if not ids:
+        return {}
+    found = db.query(User.id, User.username).filter(User.id.in_(ids)).all()
+    return {user_id: username for user_id, username in found}
 
 
 @router.get("/v1/diagram-versions/{version_id}")
@@ -1843,7 +2082,39 @@ def get_version(
         # A version of a diagram the reader cannot see answers as one that
         # does not exist.
         raise HTTPException(status_code=404, detail="Version not found") from None
-    return _version_to_dict(ver, include_xml=True)
+    return {
+        **_version_to_dict(ver, include_xml=True),
+        "created_by_username": _version_authors(db, [ver]).get(ver.created_by_user_id),
+    }
+
+
+def _ensure_save_is_current(
+    db: Session, diagram: Diagram, base_version_number: int | None
+) -> None:
+    """Refuse (409) a save whose editor started from a version that is no
+    longer current, naming the version that replaced it and who saved it.
+
+    Called under the diagram's row lock, so no save lands between the check
+    and the new version. The caller may already write the diagram, so the
+    answer tells them nothing they could not read."""
+    if base_version_number is None:
+        return
+    current = _current_version(db, diagram)
+    if current is None or current.version_number == base_version_number:
+        return
+    author = (
+        db.get(User, current.created_by_user_id) if current.created_by_user_id else None
+    )
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "message": "A newer version was saved while you were editing",
+            "base_version_number": base_version_number,
+            "current_version_number": current.version_number,
+            "updated_by": author.username if author else None,
+            "updated_at": iso_or_none(current.created_at),
+        },
+    )
 
 
 @router.post("/v1/diagrams/{diagram_ref}/save")
@@ -1861,6 +2132,7 @@ def save_diagram(
     )
     diagram = _get_diagram(db, diagram_ref, user, require_write=True, for_update=True)
     _ensure_lock_allows_write(db, diagram, user)
+    _ensure_save_is_current(db, diagram, payload.base_version_number)
     before = diagram_changelog_state(diagram)
     max_version = (
         db.query(func.max(DiagramVersion.version_number))
@@ -1886,6 +2158,11 @@ def save_diagram(
     diagram.updated_by_user_id = user.id
     diagram.updated_at = utc_now_naive()
     db.add(diagram)
+    # The saver's draft became this version, in the same transaction: a
+    # failed save keeps it.
+    db.query(DiagramDraft).filter(
+        DiagramDraft.diagram_id == diagram.id, DiagramDraft.user_id == user.id
+    ).delete(synchronize_session=False)
     db.flush()
     record_entity_changelog(
         db,
@@ -1914,6 +2191,26 @@ def save_diagram(
     return _version_to_dict(ver, include_xml=False)
 
 
+# The editor takes its lock at the first change and renews it every few
+# minutes while someone edits; the allowance covers several open diagrams
+# and refuses a flood of lock writes from one account.
+LOCK_WRITES_PER_MINUTE = 30
+
+
+def _take_lock_allowance(user: User) -> None:
+    allowed, retry_after = take_rate_limit(
+        f"diagram_lock:user:{user.id}",
+        max_attempts=LOCK_WRITES_PER_MINUTE,
+        window_seconds=60,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many lock requests. Try again shortly.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
 @router.post("/v1/diagrams/{diagram_ref}/lock")
 def lock_diagram(
     diagram_ref: str,
@@ -1921,6 +2218,7 @@ def lock_diagram(
     user: User = Depends(require_authenticated),
     db: Session = Depends(get_db),
 ):
+    _take_lock_allowance(user)
     diagram = _get_diagram(db, diagram_ref, user, require_write=True, for_update=True)
     now = utc_now_naive()
     ttl = payload.ttl_seconds or 900
@@ -1949,6 +2247,7 @@ def unlock_diagram(
     user: User = Depends(require_authenticated),
     db: Session = Depends(get_db),
 ):
+    _take_lock_allowance(user)
     diagram = _get_diagram(db, diagram_ref, user, for_update=True)
     lock = _active_lock(db, diagram)
     if not lock:
@@ -2456,10 +2755,8 @@ def export_google_drive(
     fmt = google_drive.FORMATS[payload.format]
     ver = _current_version(db, diagram)
     if payload.format == "source":
-        content = _version_source(ver, diagram.diagram_type).encode("utf-8")
-        extension = {"flowchart": "mmd", "sequence": "wsd"}.get(
-            diagram.diagram_type, "bpmn"
-        )
+        source, extension, _ = _source_file(diagram, ver)
+        content = source.encode("utf-8")
     elif payload.format == "svg":
         if not ver or not ver.svg_xml:
             raise HTTPException(
@@ -2574,7 +2871,7 @@ def export_diagram(
     diagram = _get_diagram(db, diagram_ref, user)
     ver = _current_version(db, diagram)
     fmt = fmt.lower().strip()
-    if fmt in {"bpmn", "sequence", "txt", "source"}:
+    if fmt in {"bpmn", "sequence", "txt", "source", "drawio"}:
         return _source_download(diagram, ver)
     if fmt == "svg":
         return _svg_download(diagram, ver)

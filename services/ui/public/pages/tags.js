@@ -36,7 +36,7 @@
     const rows = document.getElementById("tagRows");
     if (!tags.length) {
       rows.innerHTML =
-        '<tr><td colspan="4" class="text-secondary p-4">No tags yet.</td></tr>';
+        '<tr><td colspan="4" class="text-body-secondary p-4">No tags yet.</td></tr>';
       return;
     }
     rows.innerHTML = tags

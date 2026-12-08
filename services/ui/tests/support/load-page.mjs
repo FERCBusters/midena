@@ -3,10 +3,40 @@
 // window.MIDENA (app.js, the network boundary) is substituted, and the page
 // script runs unchanged under its own file URL so coverage maps to it.
 import { JSDOM, VirtualConsole } from "jsdom";
+import { createRequire } from "node:module";
 import vm from "node:vm";
 import { readFile } from "node:fs/promises";
 
 const publicRoot = new URL("../../public/", import.meta.url);
+// The CSS parser jsdom itself uses for a page's style sheets.
+const cssom = createRequire(import.meta.resolve("jsdom"))("rrweb-cssom");
+
+// jsdom reads a page's own style sheets but offers no constructable sheet
+// (CSSStyleSheet.replaceSync). Its own CSS parser stands in for the
+// browser's, so drawings' style sheets are rebuilt in page tests, not
+// dropped as they are where a browser has no such parser.
+export function installConstructableSheets(window) {
+  const proto = window.CSSStyleSheet?.prototype;
+  if (!proto || proto.replaceSync) return;
+  proto.replaceSync = function replaceSync(text) {
+    this.cssRules = cssom.parse(String(text)).cssRules;
+  };
+}
+
+// The first-party scripts a page names, in its order, from the shared
+// rendering scripts to its own: what a page test runs after app.js (which
+// loadPage supplies or stands in for). The shell, its configuration and
+// vendored libraries are left out.
+export async function pageScripts(htmlPath) {
+  const html = await readFile(new URL(htmlPath, publicRoot), "utf8");
+  return [...html.matchAll(/<script\b[^>]*\bsrc="\/([^"]+)"/g)]
+    .map(([, path]) => path)
+    .filter(
+      (path) =>
+        !path.startsWith("vendor/") &&
+        !["app.js", "mosp-shell.js", "mosp-ui-config.js"].includes(path),
+    );
+}
 
 export async function loadPage(
   htmlPath,
@@ -23,8 +53,11 @@ export async function loadPage(
     virtualConsole,
   });
   const { window } = dom;
+  installConstructableSheets(window);
   const requests = [];
   const requestHeaders = [];
+  // What else each request asked of fetch (keepalive).
+  const requestOptions = [];
   const context = dom.getInternalVMContext();
   async function run(path) {
     const fileUrl = new URL(path, publicRoot);
@@ -47,6 +80,7 @@ export async function loadPage(
       const body = init.body ? JSON.parse(init.body) : undefined;
       requests.push([method, target.pathname + target.search, body]);
       requestHeaders.push(init.headers || {});
+      requestOptions.push({ keepalive: Boolean(init.keepalive) });
       const [status, payload] = (await api(
         method,
         target.pathname,
@@ -103,6 +137,7 @@ export async function loadPage(
   return {
     requests,
     requestHeaders,
+    requestOptions,
     window,
     document: window.document,
     errors,

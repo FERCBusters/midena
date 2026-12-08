@@ -32,6 +32,7 @@ from app.db.models import (
     user_groups,
 )
 from app.db.session import get_db
+from app.services.notifications import outbox_history
 
 router = Router()
 
@@ -39,6 +40,7 @@ router = Router()
 ALLOWED_START_PAGES = {
     "/index.html",
     "/folders.html",
+    "/templates.html",
     "/tags.html",
     "/account.html",
     # Backwards-compatible: previously this page was named Preferences.
@@ -142,6 +144,7 @@ def _pages_allowed_for_role(user: User) -> set[str]:
     allowed = {
         "/index.html",
         "/folders.html",
+        "/templates.html",
         "/tags.html",
         "/account.html",
         # Backwards-compatible: previously this page was named Preferences.
@@ -211,7 +214,7 @@ def _serialize_preferences(
             "default_start_page": _normalize_start_page(None, allowed_pages),
             "sticky_enabled": False,
             "auto_apply_enabled": True,
-            "diagram_source_collapsed_by_default": True,
+            "diagram_source_collapsed_by_default": False,
             "diagram_sidebar_collapsed_by_default": True,
         }
 
@@ -305,14 +308,11 @@ def me(request: Request, db: Session = Depends(get_db)):
 def my_notifications(
     request: Request, db: Session = Depends(get_db), limit: PageLimit = 20
 ):
-    """The account's e-mail outbox history: what was mailed and its state."""
+    """Every mail sent to the account, from both outboxes, with its state."""
     user = getattr(request.state, "user", None)
     if not isinstance(user, User):
         raise HTTPException(status_code=401, detail="Not authenticated")
-    from app.services.notifications import notification_snapshot
-
-    limit = max(1, min(int(limit or 20), 100))
-    return notification_snapshot(db, user_id=user.id, limit=limit)
+    return outbox_history(db, user_id=user.id, limit=min(limit, 100))
 
 
 @router.get("/v1/me/groups")

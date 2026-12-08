@@ -99,6 +99,54 @@ def test_stored_svg_is_rebuilt_from_the_allowlist(client):
     assert "<text>Go</text>" in stored
 
 
+def test_a_text_alternative_is_kept_in_the_source_and_the_drawing(client):
+    """Mermaid's accTitle and accDescr statements are source like any other,
+    and the <title> and <desc> Mermaid 12 draws from them (with the
+    attributes naming them) survive the stored drawing's allowlist."""
+    owner, _ = auth_client(role="contributor")
+    diagram = make_flowchart(owner)
+    source = (
+        "flowchart LR\n    accTitle: Orders; 50% done\n"
+        "    accDescr {\n        From start\n        to end\n    }\n"
+        '    A["Start"] --> B["End"]'
+    )
+    drawn = (
+        '<svg xmlns="http://www.w3.org/2000/svg" id="m1" viewBox="0 0 10 10" '
+        'role="graphics-document document" aria-roledescription="flowchart-v2" '
+        'aria-labelledby="chart-title-m1" aria-describedby="chart-desc-m1">'
+        '<title id="chart-title-m1">Orders; 50% done</title>'
+        '<desc id="chart-desc-m1">From start\nto end</desc>'
+        '<g data-id="A"><text>Start</text></g></svg>'
+    )
+    ok(
+        _save(
+            owner,
+            diagram["uuid"],
+            diagram_type="flowchart",
+            flowchart_text=source,
+            svg_xml=drawn,
+            base_version_number=1,
+        )
+    )
+    stored = ok(owner.get(f"/v1/diagrams/{diagram['uuid']}"))
+    assert stored["flowchart_text"] == source
+    svg = stored["svg_xml"]
+    for kept in (
+        '<title id="chart-title-m1">Orders; 50% done</title>',
+        '<desc id="chart-desc-m1">From start\nto end</desc>',
+        'aria-labelledby="chart-title-m1"',
+        'aria-describedby="chart-desc-m1"',
+        'role="graphics-document document"',
+    ):
+        assert kept in svg, kept
+    # A sequence diagram's statements pass its own checks too.
+    sequence = (
+        "accTitle: Ordering\naccDescr {\n    Alice orders\n}\n"
+        "title Ordering\nAlice->Bob: Order"
+    )
+    assert diagrams._validate_sequence_text(sequence) == sequence
+
+
 def test_a_flowchart_save_needs_a_rendering():
     with pytest.raises(HTTPException):
         diagrams._validate_rendered_svg_for_save("", "flowchart")
@@ -283,6 +331,24 @@ def test_ai_answers_are_read_in_linear_time():
         assert time.perf_counter() - start < 0.5
     assert diagrams._validate_ai_generated_code("sequence", "A->B: hi")
     assert _timed(diagrams._validate_ai_generated_code, "sequence", "-" * 200_000) < 0.5
+    for costly in (" \t" * 100_000, "\n \t" * 66_000):
+        assert (
+            _timed(diagrams._validate_ai_generated_code, "flowchart", costly + "A")
+            < 0.5
+        )
+
+
+def test_ai_flowcharts_get_one_directive():
+    """A bare edge list gains a directive; a directive after settings or
+    front matter is kept as the only one (two would not render)."""
+    check = diagrams._validate_ai_generated_code
+    assert check("flowchart", "A-->B") == "flowchart LR\nA-->B"
+    for source in (
+        "%%{init: {'theme': 'base'}}%%\nflowchart TD\nA-->B",
+        "---\ntitle: Plan\n---\nflowchart TD\nA-->B",
+        "  graph LR\nA-->B",
+    ):
+        assert check("flowchart", source) == source.strip()
 
 
 def test_markup_detection_matches_the_pattern_it_replaced():

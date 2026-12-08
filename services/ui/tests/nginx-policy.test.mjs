@@ -207,7 +207,9 @@ test("the administration page and its scripts go only to administrators", () => 
     "= /admin.html",
     "= /pages/admin.js",
     "= /pages/admin-features.js",
+    "= /pages/admin-diagrams.js",
     "= /pages/admin-api-tokens.js",
+    "= /pages/admin-ai-history.js",
   ]) {
     const block = locationBlock(opening);
     assert.match(block, /auth_request \/_auth_check_admin;/, opening);
@@ -247,7 +249,7 @@ test("the checks are internal, carry the session cookie and no client identity",
   }
 });
 
-test("what the sign-in page loads stays reachable without a session", async () => {
+test("what the sign-in and public pages load stays reachable without a session", async () => {
   // Every script and stylesheet the ungated pages name is served by a
   // location with no gate; a gated one would leave the sign-in page bare.
   const open = (path) => {
@@ -258,7 +260,14 @@ test("what the sign-in page loads stays reachable without a session", async () =
     }
     return locationBlock(`= ${path}`);
   };
-  for (const page of ["login.html", "mfa.html", "sso-email.html"]) {
+  for (const page of [
+    "login.html",
+    "mfa.html",
+    "sso-email.html",
+    // Public diagrams and embeds are viewed by people without an account.
+    "public-diagram.html",
+    "embed.html",
+  ]) {
     const html = await readFile(
       new URL(`../public/${page}`, import.meta.url),
       "utf8",

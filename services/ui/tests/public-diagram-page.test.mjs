@@ -3,7 +3,8 @@
 // no credentials, and nothing the diagram holds becomes markup or script.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadPage } from "./support/load-page.mjs";
+import { unscopedDrawingStyles } from "./support/drawing-styles.mjs";
+import { loadPage, pageScripts } from "./support/load-page.mjs";
 
 const ID = "8b0c3f8e-5d2a-4c61-9a57-2f0b7e3d1c44";
 const TOKEN = "tok_abcdefghijklmnopqrstuvwxyz012345";
@@ -15,6 +16,7 @@ const HOSTILE_SVG =
   '<a xlink:href="javascript:window.pwned=4"><text>link</text></a>' +
   "<style>.n{background:url(https://evil.example/s)}</style>" +
   "<style>.ok{marker-end:url(#arrow)}</style>" +
+  "<style>body{display:none}</style>" +
   '<g id="Task_1" class="node"><rect width="10" height="10" style="fill:url(https://evil.example/x)"/>' +
   '<rect width="5" height="5" fill="url( \'https://evil.example/f\')" marker-end="url(#arrow)"/><text>Task</text></g>' +
   "</svg>";
@@ -23,7 +25,7 @@ async function openPublic(t, diagram, { status = 200 } = {}) {
   const credentials = [];
   const page = await loadPage(
     "public-diagram.html",
-    ["rendered-diagram-interactions.js", "pages/public-diagram.js"],
+    await pageScripts("public-diagram.html"),
     {
       url: `https://midena.example/public/diagrams/${ID}/${TOKEN}.html`,
       api: async () => [status, diagram],
@@ -86,12 +88,15 @@ test("stored public data never becomes markup or script", async (t) => {
   }
   const canvas = document.getElementById("canvas");
   assert.ok(canvas.querySelector("svg"), "the stored SVG is shown");
-  // Same-document references stay; a style sheet that loads nothing stays.
+  // Same-document references stay; a style sheet that loads nothing stays,
+  // styling the drawing alone, and one aimed at the page is gone.
   assert.equal(canvas.querySelectorAll("[marker-end='url(#arrow)']").length, 1);
+  const drawing = canvas.querySelector("svg");
   assert.deepEqual(
     [...canvas.querySelectorAll("style")].map((node) => node.textContent),
-    [".ok{marker-end:url(#arrow)}"],
+    [`#${drawing.id} .ok { marker-end: url(#arrow); }`],
   );
+  assert.deepEqual(unscopedDrawingStyles(document), []);
   assert.equal(canvas.querySelectorAll("script, foreignObject, img").length, 0);
   for (const element of canvas.querySelectorAll("*")) {
     for (const attribute of element.attributes) {

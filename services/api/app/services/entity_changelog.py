@@ -8,7 +8,7 @@ from mosp.core.datetime_utils import iso_or_none, utc_now_naive
 from sqlalchemy import desc, or_
 from sqlalchemy.orm import Session
 
-from app.db.models import Diagram, EntityChangelog, Folder, User
+from app.db.models import Diagram, DiagramTemplate, EntityChangelog, Folder, User
 
 _CHANGE_FIELD_LABELS = {
     "name": "Name",
@@ -16,6 +16,7 @@ _CHANGE_FIELD_LABELS = {
     "folder_id": "Folder",
     "parent_id": "Parent folder",
     "visibility": "Visibility",
+    "api_access": "API access",
     "tags": "Tags",
     "current_version_number": "Current version",
     "header_text": "Header text",
@@ -34,6 +35,7 @@ _CHANGE_FIELD_LABELS = {
     "user_id": "Shared user",
     "username": "Username",
     "email": "Email",
+    "diagram_type": "Diagram type",
 }
 
 _ENTITY_LABELS = {
@@ -47,6 +49,7 @@ _ENTITY_LABELS = {
     "diagram_tag": "Diagram tag",
     "diagram_lock": "Diagram lock",
     "diagram_chrome": "Diagram header, footer and theme",
+    "diagram_template": "Diagram template",
 }
 # The entity types the changelog records, and so the only ones a filter names.
 CHANGELOG_ENTITY_TYPES = frozenset(_ENTITY_LABELS)
@@ -207,6 +210,21 @@ def folder_changelog_state(folder: Folder | None) -> dict[str, Any] | None:
     }
 
 
+# Templates are named by UUID, which the changelog keeps as each entry's
+# reference (entity_ref); its integer identifier holds this placeholder.
+TEMPLATE_CHANGELOG_ID = 0
+
+
+def template_changelog_state(template: DiagramTemplate) -> dict[str, Any]:
+    """What a template's history records: never its source or preview."""
+    return {
+        "id": str(template.id),
+        "name": template.name,
+        "description": template.description,
+        "diagram_type": template.diagram_type,
+    }
+
+
 def diagram_changelog_state(diagram: Diagram | None) -> dict[str, Any] | None:
     if diagram is None:
         return None
@@ -221,8 +239,10 @@ def diagram_changelog_state(diagram: Diagram | None) -> dict[str, Any] | None:
         "uuid": str(diagram.uuid),
         "name": diagram.name,
         "description": diagram.description,
+        "diagram_type": diagram.diagram_type,
         "folder_id": str(diagram.folder.uuid) if diagram.folder else None,
         "visibility": getattr(diagram, "visibility", None) or "private",
+        "api_access": bool(diagram.api_access),
         "tags": list(diagram.tags or []),
         "current_version_id": diagram.current_version_id,
         "current_version_number": current_version_number,

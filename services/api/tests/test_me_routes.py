@@ -3,8 +3,11 @@ preferences and shortcuts."""
 
 from __future__ import annotations
 
-from app.db.models import Notification
+from datetime import timedelta
+
+from app.db.models import Notification, SecurityNotification
 from app.db.session import SessionLocal
+from mosp.core.datetime_utils import utc_now_naive
 
 from tests.support import csrf, make_group, ok, signed_in
 
@@ -48,10 +51,26 @@ def test_the_account_sees_its_own_mail_and_groups_only():
                     user_id=owner, recipient="x@x.test", subject=subject, body=""
                 )
             )
+            # Security notices (sign-ins, second factors, addresses) go through
+            # MOSP's outbox; the account sees those it was sent too.
+            db.add(
+                SecurityNotification(
+                    user_id=owner,
+                    recipient="x@x.test",
+                    subject=f"{subject} notice",
+                    body="secret link",
+                    status="sent",
+                    created_at=utc_now_naive() + timedelta(seconds=1),
+                )
+            )
         db.commit()
     mail = ok(client.get("/v1/me/notifications", params={"limit": 5}))
-    assert [row["subject"] for row in mail] == ["Mine"]
-    assert "body" not in mail[0]
+    assert [(row["kind"], row["subject"]) for row in mail] == [
+        ("security", "Mine notice"),
+        ("share", "Mine"),
+    ]
+    assert all("body" not in row for row in mail)
+    assert "secret link" not in str(mail)
 
     make_group("Reviewers", role="normal", members=[user_id])
     make_group("Others", role="normal", members=[other_id])
@@ -100,11 +119,38 @@ def test_node_colours_keep_only_valid_entries_in_either_form():
     assert ok(client.get("/v1/me/preferences"))["node_colors"] == saved["node_colors"]
 
 
+def test_a_new_account_edits_source_beside_the_preview_until_it_chooses_otherwise():
+    client, _ = signed_in("viewer")
+    # No preferences kept yet.
+    fresh = ok(client.get("/v1/me/preferences"))
+    assert fresh["diagram_source_collapsed_by_default"] is False
+    # Preferences kept for something else leave the source showing.
+    saved = ok(
+        client.put(
+            "/v1/me/preferences",
+            json={"sticky_enabled": True},
+            headers=csrf(client),
+        )
+    )
+    assert saved["diagram_source_collapsed_by_default"] is False
+    # An explicit choice stays.
+    saved = ok(
+        client.put(
+            "/v1/me/preferences",
+            json={"diagram_source_collapsed_by_default": True},
+            headers=csrf(client),
+        )
+    )
+    assert saved["diagram_source_collapsed_by_default"] is True
+    assert ok(client.get("/v1/me/preferences"))["diagram_source_collapsed_by_default"]
+
+
 def test_a_start_page_outside_the_accounts_reach_falls_back_to_the_index():
     client, _ = signed_in("viewer")
     for asked, kept in (
         ("admin.html", "/index.html"),
         ("folders.html", "/folders.html"),
+        ("templates.html", "/templates.html"),
         ("/preferences.html", "/account.html"),
         ("", "/index.html"),
     ):
