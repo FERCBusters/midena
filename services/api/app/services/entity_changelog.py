@@ -198,7 +198,8 @@ def folder_changelog_state(folder: Folder | None) -> dict[str, Any] | None:
         "id": int(folder.id),
         "uuid": str(folder.uuid),
         "name": folder.name,
-        "parent_id": folder.parent_id,
+        # Folders are named by their UUID, in history as in the API.
+        "parent_id": str(folder.parent.uuid) if folder.parent else None,
         "description": folder.description,
         "sort_order": int(folder.sort_order or 0),
         "created_at": folder.created_at,
@@ -220,7 +221,7 @@ def diagram_changelog_state(diagram: Diagram | None) -> dict[str, Any] | None:
         "uuid": str(diagram.uuid),
         "name": diagram.name,
         "description": diagram.description,
-        "folder_id": diagram.folder_id,
+        "folder_id": str(diagram.folder.uuid) if diagram.folder else None,
         "visibility": getattr(diagram, "visibility", None) or "private",
         "tags": list(diagram.tags or []),
         "current_version_id": diagram.current_version_id,

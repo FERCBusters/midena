@@ -7,6 +7,7 @@
     formatDate,
     downloadText,
     safeHref,
+    fillFolderSelect,
   } = window.MIDENA;
   const me = await requireAuth();
   const id = new URLSearchParams(window.location.search).get("id");
@@ -506,59 +507,10 @@
     renderTagChoices();
   }
 
-  function orderedFolders() {
-    const byParent = new Map();
-    const byId = new Map();
-    folders.forEach((folder) => {
-      byId.set(Number(folder.id), folder);
-      const parentKey =
-        folder.parent_id === null || folder.parent_id === undefined
-          ? "root"
-          : String(folder.parent_id);
-      if (!byParent.has(parentKey)) byParent.set(parentKey, []);
-      byParent.get(parentKey).push(folder);
-    });
-    byParent.forEach((items) =>
-      items.sort(
-        (a, b) =>
-          Number(a.sort_order || 0) - Number(b.sort_order || 0) ||
-          String(a.name || "").localeCompare(String(b.name || "")),
-      ),
-    );
-    const output = [];
-    const visited = new Set();
-    function visit(folder, depth, pathParts) {
-      const id = Number(folder.id);
-      if (visited.has(id)) return;
-      visited.add(id);
-      const path = [...pathParts, folder.name || "Untitled folder"];
-      output.push({ ...folder, depth, path: path.join(" / ") });
-      (byParent.get(String(id)) || []).forEach((child) =>
-        visit(child, depth + 1, path),
-      );
-    }
-    (byParent.get("root") || []).forEach((folder) => visit(folder, 0, []));
-    folders.forEach((folder) => {
-      const id = Number(folder.id);
-      if (!visited.has(id))
-        visit(folder, byId.has(Number(folder.parent_id)) ? 1 : 0, []);
-    });
-    return output;
-  }
-
   function renderFolderSelect() {
     const sel = $("#folderInput");
     if (!sel) return;
-    sel.innerHTML =
-      '<option value="">No folder</option>' +
-      orderedFolders()
-        .map((folder) => {
-          const indent =
-            folder.depth > 0 ? `${"&nbsp;&nbsp;".repeat(folder.depth)}↳ ` : "";
-          return `<option value="${folder.id}" title="${escapeHtml(folder.path)}">${indent}${escapeHtml(folder.name)}</option>`;
-        })
-        .join("");
-    sel.value = diagram?.folder_id ? String(diagram.folder_id) : "";
+    fillFolderSelect(sel, folders, { value: diagram?.folder_id || "" });
   }
 
   async function loadFolders() {
@@ -4837,9 +4789,7 @@
             .map((x) => x.trim())
             .filter(Boolean),
           visibility: $("#visibilityInput").value || "private",
-          folder_id: $("#folderInput").value
-            ? Number($("#folderInput").value)
-            : null,
+          folder_id: $("#folderInput").value || null,
         },
       });
       await loadTagCatalog();

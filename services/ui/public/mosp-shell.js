@@ -5,6 +5,9 @@ import {
   safeExternalHref,
   applyTheme,
   THEMES,
+  mountFolderTree,
+  FOLDER_ALL,
+  FOLDER_UNFILED,
 } from "/vendor/mosp-design-system/app.js";
 
 // Mount the unified navbar for legacy (non-module) pages.
@@ -13,6 +16,8 @@ import {
 //  - <script src="/mosp-ui-config.js"></script>
 //  - <script src="/vendor/bootstrap/bootstrap.bundle.min.js"></script>
 //  - <script type="module" src="/mosp-shell.js"></script>
+//  - page scripts that use window.mospUi as `defer` scripts after it, so they
+//    run after this module, in document order
 
 // Expose reusable UI helpers to non-module page scripts.
 window.mospUi = window.mospUi || {};
@@ -20,6 +25,10 @@ window.mospUi.renderTaxonomyPillsBrowser = renderTaxonomyPillsBrowser;
 window.mospUi.safeExternalHref = safeExternalHref;
 window.mospUi.applyTheme = applyTheme;
 window.mospUi.THEMES = THEMES;
+// The folder tree beside the diagram list, shared with KEEN's documents.
+window.mospUi.mountFolderTree = mountFolderTree;
+window.mospUi.FOLDER_ALL = FOLDER_ALL;
+window.mospUi.FOLDER_UNFILED = FOLDER_UNFILED;
 // The navbar keeps the signed-in user for a minute per tab; a page that
 // changes what the navbar shows (such as the Features tab) clears it.
 window.mospUi.clearCachedMe = clearCachedMe;

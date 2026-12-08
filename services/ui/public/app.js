@@ -1023,6 +1023,74 @@
     { capture: true },
   );
 
+  // Folders as choices, each after the folders above it: [{id, name, path,
+  // depth}] in tree order, siblings by their order and then name. Folders are
+  // named by UUID. A folder whose parent is unknown is listed at the top
+  // level, and parents that loop list each folder once.
+  function folderChoices(folders) {
+    const list = Array.isArray(folders) ? folders : [];
+    const ids = new Set(list.map((folder) => String(folder.id)));
+    const children = new Map();
+    for (const folder of list) {
+      const parent =
+        folder.parent_id && ids.has(String(folder.parent_id))
+          ? String(folder.parent_id)
+          : null;
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(folder);
+    }
+    for (const siblings of children.values())
+      siblings.sort(
+        (a, b) =>
+          Number(a.sort_order || 0) - Number(b.sort_order || 0) ||
+          String(a.name).localeCompare(String(b.name), undefined, {
+            numeric: true,
+          }),
+      );
+    const out = [];
+    const seen = new Set();
+    const visit = (folder, depth, above) => {
+      const id = String(folder.id);
+      if (seen.has(id)) return;
+      seen.add(id);
+      const path = [...above, String(folder.name)];
+      out.push({
+        id,
+        name: String(folder.name),
+        path: path.join(" / "),
+        depth,
+      });
+      for (const child of children.get(id) || []) visit(child, depth + 1, path);
+    };
+    for (const folder of children.get(null) || []) visit(folder, 0, []);
+    // Folders only reachable through a loop are still offered once.
+    for (const folder of list) visit(folder, 0, []);
+    return out;
+  }
+
+  // Fill a <select> with `empty` (the no-folder choice) and every folder,
+  // indented under the folders above it, as text. Folders in `exclude` are
+  // left out; `value` is chosen when given, else the current choice is kept.
+  function fillFolderSelect(
+    select,
+    folders,
+    { empty = "No folder", exclude = new Set(), value } = {},
+  ) {
+    const chosen = value === undefined ? select.value : value || "";
+    const options = folderChoices(folders)
+      .filter((folder) => !exclude.has(folder.id))
+      .map((folder) => {
+        const indent =
+          folder.depth > 0 ? `${"\u00a0\u00a0".repeat(folder.depth)}↳ ` : "";
+        const option = new Option(`${indent}${folder.name}`, folder.id);
+        option.title = folder.path;
+        return option;
+      });
+    select.replaceChildren(new Option(empty, ""), ...options);
+    select.value = chosen;
+    if (select.value !== chosen) select.value = "";
+  }
+
   window.MIDENA = {
     state,
     api: apiRequest,
@@ -1067,5 +1135,7 @@
     requireAuth: () => initAuth({ redirectOnFail: true }),
     formatDate: (value) => formatTimestamp(value),
     downloadText,
+    folderChoices,
+    fillFolderSelect,
   };
 })();

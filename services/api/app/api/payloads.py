@@ -253,16 +253,17 @@ class DiagramTagUpdatePayload(BaseModel):
         return _normalise_tag_colour(v)
 
 
+# Folders are named by their UUID, as diagrams are.
 class FolderCreatePayload(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    parent_id: int | None = Field(default=None, ge=1, le=DB_INT_MAX)
+    parent_id: uuid.UUID | None = None
     description: str | None = Field(default=None, max_length=4000)
     sort_order: int = Field(default=0, ge=-1_000_000, le=1_000_000)
 
 
 class FolderUpdatePayload(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
-    parent_id: int | None = Field(default=None, ge=1, le=DB_INT_MAX)
+    parent_id: uuid.UUID | None = None
     description: str | None = Field(default=None, max_length=4000)
     sort_order: int | None = Field(default=None, ge=-1_000_000, le=1_000_000)
 
@@ -270,7 +271,7 @@ class FolderUpdatePayload(BaseModel):
 class DiagramCreatePayload(BaseModel):
     name: str = Field(min_length=1, max_length=240)
     description: str | None = Field(default=None, max_length=8000)
-    folder_id: int | None = Field(default=None, ge=1, le=DB_INT_MAX)
+    folder_id: uuid.UUID | None = None
     visibility: str = "private"
     tags: list[str] = Field(default_factory=list)
     diagram_type: str = "bpmn"
@@ -305,7 +306,7 @@ class DiagramCreatePayload(BaseModel):
 class DiagramUpdatePayload(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=240)
     description: str | None = Field(default=None, max_length=8000)
-    folder_id: int | None = Field(default=None, ge=1, le=DB_INT_MAX)
+    folder_id: uuid.UUID | None = None
     visibility: str | None = None
     tags: list[str] | None = None
     header_text: str | None = Field(default=None, max_length=4000)

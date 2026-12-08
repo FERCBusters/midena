@@ -218,3 +218,34 @@ def test_link_metadata_is_flat_and_bounded(client):
     assert duplicate.status_code == 200
     again = owner.post(path, json={**base, "entity_ref": "same"}, headers=csrf(owner))
     assert again.status_code == 409
+
+
+def test_the_listing_says_who_may_change_each_diagram_as_the_diagram_does(client):
+    """can_write in the listing follows the one write rule the detail uses."""
+    owner, _ = auth_client(role="contributor")
+    editor, editor_user = auth_client(role="contributor")
+    viewer_editor, viewer_editor_user = auth_client(role="viewer")
+    stranger, _ = auth_client(role="contributor")
+    admin, _ = auth_client(role="admin")
+    shared = make_diagram(owner, "Shared", visibility="internal")
+    alone = make_diagram(owner, "Alone", visibility="internal")
+    share(owner, shared["uuid"], editor_user.username, role="editor")
+    share(owner, shared["uuid"], viewer_editor_user.username, role="editor")
+    expected = {
+        "owner": (owner, {"Shared": True, "Alone": True}),
+        "editor": (editor, {"Shared": True, "Alone": False}),
+        # An editor share without diagram.write changes nothing.
+        "viewer editor": (viewer_editor, {"Shared": False, "Alone": False}),
+        "stranger": (stranger, {"Shared": False, "Alone": False}),
+        "admin": (admin, {"Shared": True, "Alone": True}),
+    }
+    for who, (client_, wanted) in expected.items():
+        listed = {
+            d["name"]: d["can_write"]
+            for d in ok(client_.get("/v1/diagrams"))["items"]
+            if d["name"] in wanted
+        }
+        assert listed == wanted, who
+        for diagram in (shared, alone):
+            detail = ok(client_.get(f"/v1/diagrams/{diagram['uuid']}"))
+            assert detail["can_write"] == wanted[diagram["name"]], who

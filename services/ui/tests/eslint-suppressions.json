@@ -21,17 +21,12 @@
   },
   "services/ui/public/pages/diagram.js": {
     "no-unsanitized/property": {
-      "count": 20
-    }
-  },
-  "services/ui/public/pages/folders.js": {
-    "no-unsanitized/property": {
-      "count": 3
+      "count": 19
     }
   },
   "services/ui/public/pages/index.js": {
     "no-unsanitized/property": {
-      "count": 11
+      "count": 8
     }
   },
   "services/ui/public/pages/public-diagram.js": {

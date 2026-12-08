@@ -9,6 +9,11 @@ if [ ! -f services/ui/tests/node_modules/c8/bin/c8.js ]; then
   echo 'Install frontend test dependencies: npm ci --prefix services/ui/tests' >&2
   exit 1
 fi
+# Page tests run the design system's folder tree from the pinned package.
+if [ ! -f services/ui/node_modules/@fercbusters/mosp-design-system/package.json ]; then
+  echo 'Install the pinned design system: npm ci --prefix services/ui --ignore-scripts' >&2
+  exit 1
+fi
 # Every statement, branch and function of the first-party UI is covered. The
 # requirement tracks coverage-requirement-ui.txt until the suite reaches 100.
 requirement=$(cat "$midena_root/coverage-requirement-ui.txt" 2>/dev/null || echo 100)

@@ -1,11 +1,28 @@
 (async () => {
-  const { api, requireAuth, toast, escapeHtml, formatDate } = window.MIDENA;
-  await requireAuth();
+  const {
+    api,
+    requireAuth,
+    toast,
+    escapeHtml,
+    formatDate,
+    isAdmin,
+    fillFolderSelect,
+  } = window.MIDENA;
+  // The design system's folder tree (mosp-shell.js runs first: this script
+  // is deferred after it).
+  const { mountFolderTree, FOLDER_ALL, FOLDER_UNFILED } = window.mospUi;
+  const me = await requireAuth();
+  const permissions = new Set(me?.permissions || []);
+  // Who may arrange folders; the server decides, this only chooses what is offered.
+  const canManageFolders = isAdmin() || permissions.has("folder.manage");
+  const UUID =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const state = {
     offset: 0,
     limit: 50,
     folders: [],
-    currentFolderId: null,
+    // The folder the tree has open: FOLDER_ALL, FOLDER_UNFILED or a folder's UUID.
+    view: FOLDER_ALL,
     selectedTags: new Set(),
     tags: [],
     tagMap: new Map(),
@@ -181,187 +198,168 @@
     renderDiagramTagChoices();
   }
 
-  function orderedFolders() {
-    const byParent = new Map();
-    const byId = new Map();
-    state.folders.forEach((folder) => {
-      byId.set(Number(folder.id), folder);
-      const parentKey =
-        folder.parent_id === null || folder.parent_id === undefined
-          ? "root"
-          : String(folder.parent_id);
-      if (!byParent.has(parentKey)) byParent.set(parentKey, []);
-      byParent.get(parentKey).push(folder);
-    });
-    byParent.forEach((items) =>
-      items.sort(
-        (a, b) =>
-          Number(a.sort_order || 0) - Number(b.sort_order || 0) ||
-          String(a.name || "").localeCompare(String(b.name || "")),
-      ),
-    );
-    const output = [];
-    const visited = new Set();
-    function visit(folder, depth, pathParts) {
-      const id = Number(folder.id);
-      if (visited.has(id)) return;
-      visited.add(id);
-      const path = [...pathParts, folder.name || "Untitled folder"];
-      output.push({ ...folder, depth, path: path.join(" / ") });
-      (byParent.get(String(id)) || []).forEach((child) =>
-        visit(child, depth + 1, path),
-      );
-    }
-    (byParent.get("root") || []).forEach((folder) => visit(folder, 0, []));
-    state.folders.forEach((folder) => {
-      const id = Number(folder.id);
-      if (!visited.has(id))
-        visit(folder, byId.has(Number(folder.parent_id)) ? 1 : 0, []);
-    });
-    return output;
+  // The folder tree beside the list: choosing a folder lists what is filed
+  // in it, and folder managers arrange folders and drag diagrams onto them.
+  let restoring = false;
+  const folderTree = mountFolderTree({
+    panel: document.getElementById("folderPanel"),
+    canManage: canManageFolders,
+    labels: { tree: "Diagram folders", all: "All diagrams" },
+    source: {
+      list: async () => {
+        const data = await api("/api/v1/folders");
+        state.folders = data?.items || [];
+        state.counts = {
+          all: Number(data?.total) || 0,
+          unfiled: Number(data?.unfiled_count) || 0,
+        };
+        return state.folders.map((folder) => ({
+          ...folder,
+          count: folder.diagram_count,
+        }));
+      },
+      create: (body) => api("/api/v1/folders", { method: "POST", body }),
+      update: (folder, body) =>
+        api(`/api/v1/folders/${encodeURIComponent(folder.id)}`, {
+          method: "PATCH",
+          body,
+        }),
+      remove: (folder) =>
+        api(`/api/v1/folders/${encodeURIComponent(folder.id)}`, {
+          method: "DELETE",
+        }),
+      file: (diagram, folderId) =>
+        api(`/api/v1/diagrams/${encodeURIComponent(diagram.id)}`, {
+          method: "PATCH",
+          body: { folder_id: folderId },
+        }),
+    },
+    removeMessage: (folder) =>
+      `Delete the folder “${folder.name}”? The diagrams in it become unfiled. A folder with folders inside it is kept until they are moved out.`,
+    notify: (message, tone) =>
+      toast(message, tone === "danger" ? "error" : tone),
+    onSelect: (view) => {
+      state.view = view;
+      state.offset = 0;
+      renderFolderPath();
+      syncFolderUrl(!restoring);
+      loadDiagrams().catch((err) => toast(err.message, "error"));
+    },
+    onChange: async () => {
+      fillDiagramFolderSelect();
+      await loadDiagrams();
+    },
+  });
+  if (canManageFolders) {
+    folderTree.attachItemRows(document.getElementById("diagramRows"));
+    document.getElementById("folderHint").textContent =
+      "Choose a folder to see what is filed in it. Drag diagrams and folders onto a folder to move them.";
+    document.getElementById("folderDetailsLink").hidden = false;
   }
 
-  function folderOptions(firstLabel) {
-    return (
-      `<option value="">${escapeHtml(firstLabel)}</option>` +
-      orderedFolders()
-        .map((folder) => {
-          const indent =
-            folder.depth > 0 ? `${"&nbsp;&nbsp;".repeat(folder.depth)}↳ ` : "";
-          return `<option value="${folder.id}" title="${escapeHtml(folder.path)}">${indent}${escapeHtml(folder.name)}</option>`;
-        })
-        .join("")
-    );
+  function fillDiagramFolderSelect() {
+    fillFolderSelect(document.getElementById("diagramFolder"), state.folders);
   }
 
-  function folderById(id) {
-    const wanted = Number(id);
-    return state.folders.find((folder) => Number(folder.id) === wanted) || null;
-  }
-
-  function currentFolder() {
-    return state.currentFolderId ? folderById(state.currentFolderId) : null;
-  }
-
-  function folderAncestors(folderId) {
-    const chain = [];
-    const seen = new Set();
-    let folder = folderById(folderId);
-    while (folder && !seen.has(Number(folder.id))) {
-      seen.add(Number(folder.id));
-      chain.unshift(folder);
-      folder = folder.parent_id ? folderById(folder.parent_id) : null;
-    }
-    return chain;
-  }
-
-  function childFolders(parentId) {
-    const parentKey =
-      parentId === null || parentId === undefined ? null : Number(parentId);
-    return state.folders
-      .filter((folder) => {
-        const actual =
-          folder.parent_id === null || folder.parent_id === undefined
-            ? null
-            : Number(folder.parent_id);
-        return actual === parentKey;
-      })
-      .sort(
-        (a, b) =>
-          Number(a.sort_order || 0) - Number(b.sort_order || 0) ||
-          String(a.name || "").localeCompare(String(b.name || "")),
-      );
-  }
-
-  function folderHref(folderId) {
+  // The address of a view, so a folder can be bookmarked and Back returns.
+  function viewHref(view) {
     const params = new URLSearchParams(window.location.search || "");
-    if (folderId) params.set("folder_id", String(folderId));
-    else params.delete("folder_id");
+    params.delete("folder_id");
+    params.delete("unfiled");
+    if (view === FOLDER_UNFILED) params.set("unfiled", "1");
+    else if (view) params.set("folder_id", view);
     const query = params.toString();
     return `${window.location.pathname || "/index.html"}${query ? `?${query}` : ""}`;
   }
 
+  function viewFromUrl() {
+    const params = new URLSearchParams(window.location.search || "");
+    if (params.get("unfiled") === "1") return FOLDER_UNFILED;
+    const folder = params.get("folder_id") || "";
+    return UUID.test(folder) ? folder.toLowerCase() : FOLDER_ALL;
+  }
+
   function syncFolderUrl(push = false) {
-    const url = folderHref(state.currentFolderId);
+    const url = viewHref(state.view);
+    if (url === `${window.location.pathname}${window.location.search}`) return;
     try {
       window.history[push ? "pushState" : "replaceState"]({}, "", url);
     } catch (_) {}
   }
 
-  function setCurrentFolder(folderId, { push = false, reload = true } = {}) {
-    const next = folderId ? Number(folderId) : null;
-    state.currentFolderId =
-      Number.isFinite(next) && folderById(next) ? next : null;
-    const select = document.getElementById("folderFilter");
-    if (select)
-      select.value = state.currentFolderId ? String(state.currentFolderId) : "";
-    state.offset = 0;
-    renderFolderBrowser();
-    syncFolderUrl(push);
-    if (reload) loadDiagrams().catch((err) => toast(err.message, "error"));
-  }
-
-  function renderFolderBrowser() {
-    const breadcrumb = document.getElementById("folderBreadcrumb");
-    const childrenHost = document.getElementById("folderChildren");
-    if (!breadcrumb || !childrenHost) return;
-    const folder = currentFolder();
-    const chain = folder ? folderAncestors(folder.id) : [];
-    const crumbs = [
-      `<a href="${escapeHtml(folderHref(null))}" data-folder-enter="" class="folder-browser-crumb ${folder ? "" : "active"}">All diagrams</a>`,
-      ...chain.map((item, idx) => {
-        const active = idx === chain.length - 1;
-        return `<a href="${escapeHtml(folderHref(item.id))}" data-folder-enter="${escapeHtml(item.id)}" class="folder-browser-crumb ${active ? "active" : ""}">${escapeHtml(item.name)}</a>`;
-      }),
-    ];
-    breadcrumb.innerHTML = crumbs.join(
-      '<span class="folder-browser-separator">/</span>',
+  // "All diagrams › Operations › Onboarding", each folder a button that opens it.
+  function renderFolderPath() {
+    const crumb = (text, target, current) => {
+      const li = document.createElement("li");
+      li.className = `breadcrumb-item${current ? " active" : ""}`;
+      if (current) {
+        li.setAttribute("aria-current", "location");
+        li.textContent = text;
+      } else {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn btn-link btn-sm p-0 align-baseline";
+        button.textContent = text;
+        button.addEventListener("click", () => folderTree.select(target));
+        li.append(button);
+      }
+      return li;
+    };
+    const list = document.createElement("ol");
+    list.className = "breadcrumb small mb-0";
+    list.append(crumb("All diagrams", FOLDER_ALL, state.view === FOLDER_ALL));
+    if (state.view === FOLDER_UNFILED)
+      list.append(crumb("Unfiled", FOLDER_UNFILED, true));
+    const trail = folderTree.trail(state.view);
+    trail.forEach((folder, at) =>
+      list.append(crumb(folder.name, folder.id, at === trail.length - 1)),
     );
-
-    const children = childFolders(folder ? folder.id : null);
-    if (!children.length) {
-      childrenHost.innerHTML =
-        '<div class="text-secondary small">No child folders here.</div>';
-    } else {
-      childrenHost.innerHTML = children
-        .map(
-          (
-            child,
-          ) => `<a class="folder-browser-tile" href="${escapeHtml(folderHref(child.id))}" data-folder-enter="${escapeHtml(child.id)}">
-        <span class="folder-browser-icon"><i class="bi bi-folder2-open"></i></span>
-        <span class="folder-browser-title">${escapeHtml(child.name)}</span>
-        ${child.description ? `<span class="folder-browser-description">${escapeHtml(child.description)}</span>` : ""}
-      </a>`,
-        )
-        .join("");
-    }
-    [breadcrumb, childrenHost].forEach((host) =>
-      host.querySelectorAll("[data-folder-enter]").forEach((link) =>
-        link.addEventListener("click", (ev) => {
-          ev.preventDefault();
-          setCurrentFolder(link.dataset.folderEnter || null, { push: true });
-        }),
-      ),
-    );
+    document.getElementById("folderPath").replaceChildren(list);
+    // What the open folder holds, as its managers describe it.
+    const open = state.folders.find((folder) => folder.id === state.view);
+    const about = document.getElementById("folderAbout");
+    about.textContent = open?.description || "";
+    about.hidden = !open?.description;
+    document.getElementById("folderDetailsLink").href = open
+      ? `/folders.html?folder_id=${encodeURIComponent(open.id)}`
+      : "/folders.html";
   }
 
   async function loadFolders() {
-    const data = await api("/api/v1/folders");
-    state.folders = data?.items || [];
-    for (const sel of [
-      document.getElementById("folderFilter"),
-      document.getElementById("diagramFolder"),
-    ]) {
-      const firstLabel =
-        sel.id === "folderFilter" ? "All folders" : "No folder";
-      sel.innerHTML = folderOptions(firstLabel);
-      if (sel.id === "folderFilter" && state.currentFolderId)
-        sel.value = String(state.currentFolderId);
-    }
-    if (state.currentFolderId && !folderById(state.currentFolderId))
-      state.currentFolderId = null;
-    renderFolderBrowser();
+    await folderTree.load();
+    fillDiagramFolderSelect();
   }
+
+  // The folder panel can be put away, as in KEEN; the choice is kept.
+  const FOLDERS_KEY = "midena.index.folders";
+  function showFolders(open) {
+    document.getElementById("folderColumn").hidden = !open;
+    document.getElementById("showFolders").hidden = open;
+    // Without the folders the list takes the whole row.
+    document
+      .getElementById("diagramListColumn")
+      .classList.toggle("col-xl-9", open);
+  }
+  function remembered() {
+    try {
+      return window.localStorage.getItem(FOLDERS_KEY) !== "hidden";
+    } catch (_) {
+      return true;
+    }
+  }
+  showFolders(remembered());
+  for (const [id, open] of [
+    ["hideFolders", false],
+    ["showFolders", true],
+  ])
+    document.getElementById(id).addEventListener("click", () => {
+      showFolders(open);
+      try {
+        window.localStorage.setItem(FOLDERS_KEY, open ? "shown" : "hidden");
+      } catch (_) {}
+      // The keyboard follows to the button that undoes the change.
+      document.getElementById(open ? "hideFolders" : "showFolders").focus();
+    });
 
   function tagPillStyle(color) {
     const textColor = textColourForBackground(color);
@@ -460,10 +458,8 @@
         const tag = value.trim();
         if (tag) state.selectedTags.add(tag);
       });
-    const folderParam = params.get("folder_id");
-    if (folderParam && /^\d+$/.test(folderParam))
-      state.currentFolderId = Number(folderParam);
-    if (state.selectedTags.size || state.currentFolderId) {
+    state.view = viewFromUrl();
+    if (state.selectedTags.size) {
       const filters = document.getElementById("searchFiltersBody");
       const button = document.getElementById("searchFiltersToggle");
       filters?.classList.add("show");
@@ -479,29 +475,48 @@
       offset: String(state.offset),
     });
     const q = document.getElementById("q").value.trim();
-    const folder = state.currentFolderId
-      ? String(state.currentFolderId)
-      : document.getElementById("folderFilter").value;
     const visibility = document.getElementById("visibilityFilter").value;
     const type = document.getElementById("typeFilter").value;
     if (q) params.set("q", q);
-    if (folder) params.set("folder_id", folder);
+    if (state.view === FOLDER_UNFILED) params.set("unfiled", "true");
+    else if (state.view) params.set("folder_id", state.view);
     if (visibility) params.set("visibility", visibility);
     if (type) params.set("diagram_type", type);
     if (state.selectedTags.size)
       params.set("tags", Array.from(state.selectedTags).join(","));
     const data = await api(`/api/v1/diagrams?${params}`);
     const rows = document.getElementById("diagramRows");
+    // A diagram this account may change, and nobody else has locked, can be
+    // filed: dragged onto a folder, or moved from its row.
+    const movable = (d) =>
+      Boolean(d.can_write) &&
+      !(d.locked && d.locked_by && d.locked_by !== me?.username);
+    folderTree.setItems(
+      (data?.items || []).filter(movable).map((d) => ({
+        id: d.uuid,
+        name: d.name,
+        folder_id: d.folder_id,
+      })),
+    );
+    folderTree.setCounts(state.counts);
     if (!data?.items?.length) {
       rows.innerHTML =
         '<tr><td colspan="8" class="text-secondary p-4">No diagrams found.</td></tr>';
     } else {
       rows.innerHTML = data.items
         .map((d) => {
-          const folderLabel = d.folder_name || "—";
+          // Where it is filed, from the top level down, when the tree knows the folder.
+          const path = d.folder_id ? folderTree.pathOf(d.folder_id) : [];
+          const folderLabel = path.length
+            ? path.join(" › ")
+            : d.folder_name || "—";
           const folderCell = d.folder_id
-            ? `<a href="${escapeHtml(folderHref(d.folder_id))}" data-folder-enter="${escapeHtml(d.folder_id)}">${escapeHtml(folderLabel)}</a>`
-            : '<span class="text-secondary">—</span>';
+            ? `<button type="button" class="btn btn-link btn-sm p-0 text-start" data-open-folder="${escapeHtml(d.folder_id)}"><i class="bi bi-folder2 me-1" aria-hidden="true"></i>${escapeHtml(folderLabel)}</button>`
+            : '<span class="text-secondary">Unfiled</span>';
+          const canMove = movable(d);
+          const moveButton = canMove
+            ? `<button class="btn btn-outline-secondary" type="button" data-move-diagram="${escapeHtml(d.uuid)}" title="Move to a folder"><i class="bi bi-folder-symlink" aria-hidden="true"></i><span class="visually-hidden">Move to a folder</span></button>`
+            : "";
           const diagramTypeLabel =
             d.diagram_type === "sequence"
               ? "Web sequence"
@@ -517,7 +532,7 @@
           const lockLabel = d.locked
             ? `Locked${d.locked_by ? ` by ${d.locked_by}` : ""}`
             : "Unlocked";
-          return `<tr>
+          return `<tr${canMove ? ` draggable="true" data-folder-item="${escapeHtml(d.uuid)}"` : ""}>
         <td data-sort="${escapeHtml(d.name || "")}"><a class="fw-semibold" href="/diagram.html?id=${encodeURIComponent(d.uuid)}">${escapeHtml(d.name)}</a><div class="small text-secondary">${escapeHtml((d.description || "").slice(0, 120))}</div><div class="small">${(d.tags || []).map((t) => tagLinkBadge(t)).join("")}</div></td>
         <td data-sort="${escapeHtml(folderLabel)}">${folderCell}</td>
         <td data-sort="${escapeHtml(diagramTypeLabel)}">${diagramTypeBadge}</td>
@@ -525,17 +540,25 @@
         <td data-sort="${escapeHtml(d.visibility || "")}">${visibilityBadge(d.visibility)}</td>
         <td data-sort="${escapeHtml(lockLabel)}">${d.locked ? `<span class="badge text-bg-warning">Locked${d.locked_by ? ` by ${escapeHtml(d.locked_by)}` : ""}</span>` : '<span class="text-secondary">Unlocked</span>'}</td>
         <td data-sort="${escapeHtml(d.updated_at || "")}">${escapeHtml(formatDate(d.updated_at))}</td>
-        <td class="text-end"><div class="btn-group btn-group-sm"><a class="btn btn-outline-primary" href="/diagram.html?id=${encodeURIComponent(d.uuid)}">Open</a><button class="btn btn-outline-secondary" type="button" data-clone-diagram="${escapeHtml(d.uuid)}"><i class="bi bi-files me-1"></i>Clone</button></div></td>
+        <td class="text-end text-nowrap"><div class="btn-group btn-group-sm"><a class="btn btn-outline-primary" href="/diagram.html?id=${encodeURIComponent(d.uuid)}">Open</a><button class="btn btn-outline-secondary" type="button" data-clone-diagram="${escapeHtml(d.uuid)}"><i class="bi bi-files me-1"></i>Clone</button>${moveButton}</div></td>
       </tr>`;
         })
         .join("");
     }
-    rows.querySelectorAll("[data-folder-enter]").forEach((link) =>
-      link.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        setCurrentFolder(link.dataset.folderEnter || null, { push: true });
-      }),
-    );
+    rows
+      .querySelectorAll("[data-open-folder]")
+      .forEach((button) =>
+        button.addEventListener("click", () =>
+          folderTree.select(button.dataset.openFolder),
+        ),
+      );
+    rows
+      .querySelectorAll("[data-move-diagram]")
+      .forEach((button) =>
+        button.addEventListener("click", () =>
+          folderTree.moveItem(button.dataset.moveDiagram),
+        ),
+      );
     rows
       .querySelectorAll("[data-clone-diagram]")
       .forEach((btn) =>
@@ -695,11 +718,7 @@
 
   document.getElementById("searchForm").addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const selectedFolder = document.getElementById("folderFilter").value;
-    state.currentFolderId = selectedFolder ? Number(selectedFolder) : null;
     state.offset = 0;
-    renderFolderBrowser();
-    syncFolderUrl(true);
     loadDiagrams().catch((err) => toast(err.message, "error"));
   });
   document.getElementById("prevPage").addEventListener("click", () => {
@@ -718,23 +737,22 @@
     document.getElementById("newDiagramAiBody")?.classList.remove("show");
     document.getElementById("newDiagramAiPrompt").value = "";
     renderNewDiagramAiChat();
-    const folderSelect = document.getElementById("diagramFolder");
-    if (folderSelect && state.currentFolderId)
-      folderSelect.value = String(state.currentFolderId);
+    // A new diagram is filed in the folder the tree has open.
+    fillFolderSelect(document.getElementById("diagramFolder"), state.folders, {
+      value: state.view || "",
+    });
     renderDiagramTagChoices();
     modal.show();
   });
+  // Back and Forward open the folder their address names, without adding
+  // another entry.
   window.addEventListener("popstate", () => {
-    const params = new URLSearchParams(window.location.search || "");
-    const folderParam = params.get("folder_id");
-    state.currentFolderId =
-      folderParam && /^\d+$/.test(folderParam) ? Number(folderParam) : null;
-    const select = document.getElementById("folderFilter");
-    if (select)
-      select.value = state.currentFolderId ? String(state.currentFolderId) : "";
-    state.offset = 0;
-    renderFolderBrowser();
-    loadDiagrams().catch((err) => toast(err.message, "error"));
+    restoring = true;
+    try {
+      folderTree.select(viewFromUrl(), { focusItem: false });
+    } finally {
+      restoring = false;
+    }
   });
   bindDiagramTagInput();
   bindSearchFiltersToggle();
@@ -814,7 +832,15 @@
   try {
     await Promise.all([loadFolders(), loadTagCatalog()]);
     renderSelectedTags();
-    await Promise.all([loadTagCloud(), loadDiagrams()]);
+    // Open the folder the address names, which lists its diagrams; an
+    // address naming a folder that no longer exists opens All diagrams.
+    restoring = true;
+    try {
+      folderTree.select(state.view, { focusItem: false });
+    } finally {
+      restoring = false;
+    }
+    await loadTagCloud();
   } catch (err) {
     toast(err.message, "error");
   }

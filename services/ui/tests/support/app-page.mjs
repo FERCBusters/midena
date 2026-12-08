@@ -2,6 +2,7 @@
 // page's own scripts against an API fixture. Only what jsdom has no engine
 // for is supplied (SVG text measurement, element sizes, canvas, image
 // decoding) or recorded (downloads, the Bootstrap widgets, the PDF library).
+import { installFolderTree } from "./folder-tree.mjs";
 import { loadPage } from "./load-page.mjs";
 
 export const D3 = new URL("../node_modules/d3/dist/d3.min.js", import.meta.url);
@@ -293,6 +294,7 @@ export async function appPage(t, htmlName, scripts, options = {}) {
     setup(window) {
       installLayout(window, options.size);
       installBrowser(window, record, options);
+      installFolderTree(window);
       window.confirm = (message) => {
         record.confirms = [...(record.confirms || []), message];
         // A function answers each question in turn; otherwise every

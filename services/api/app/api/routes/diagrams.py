@@ -23,11 +23,17 @@ from mosp.security.rate_limit import sliding_window_allow
 from mosp.security.roles import ROLE_ADMIN, attach_effective_role
 from mosp.security.svg import SvgError, sanitise_svg
 from mosp.security.xml import parse_untrusted_xml
+from mosp.services.hierarchy import (
+    lock_hierarchy,
+    refuse_sibling_name,
+    validate_parent,
+)
+from mosp.services.text import clean_text
 from sqlalchemy import String, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import DB_INT_MAX, DbId, PageLimit, PageOffset
+from app.api.deps import DbId, PageLimit, PageOffset
 from app.api.downloads import attachment_media_type, content_disposition_attachment
 from app.api.payloads import (
     DiagramAIGeneratePayload,
@@ -582,14 +588,6 @@ def _diagram_query_for_user(db: Session, user: User):
     )
 
 
-def _share_for_user(db: Session, diagram: Diagram, user: User) -> DiagramShare | None:
-    return (
-        db.query(DiagramShare)
-        .filter(DiagramShare.diagram_id == diagram.id, DiagramShare.user_id == user.id)
-        .one_or_none()
-    )
-
-
 def _can_manage_sharing(db: Session, diagram: Diagram, user: User) -> bool:
     return (
         _effective_role(db, user) == ROLE_ADMIN or diagram.created_by_user_id == user.id
@@ -602,15 +600,29 @@ def _can_delete_diagram(db: Session, diagram: Diagram, user: User) -> bool:
     )
 
 
-def _can_write_diagram(db: Session, diagram: Diagram, user: User) -> bool:
+def _writable_diagram_ids(db: Session, user: User, rows: list[Diagram]) -> set[int]:
+    """The diagrams among ``rows`` that ``user`` may change, in at most one
+    share query: administrators, and holders of diagram.write who created a
+    diagram or are its editors. The one home of the write rule."""
     if _effective_role(db, user) == ROLE_ADMIN:
-        return True
-    if not has_permission(db, user, PERM_DIAGRAM_WRITE):
-        return False
-    if diagram.created_by_user_id == user.id:
-        return True
-    share = _share_for_user(db, diagram, user)
-    return share is not None and share.role == "editor"
+        return {row.id for row in rows}
+    if not rows or not has_permission(db, user, PERM_DIAGRAM_WRITE):
+        return set()
+    editing = {
+        diagram_id
+        for (diagram_id,) in db.query(DiagramShare.diagram_id).filter(
+            DiagramShare.user_id == user.id,
+            DiagramShare.role == "editor",
+            DiagramShare.diagram_id.in_([row.id for row in rows]),
+        )
+    }
+    return {
+        row.id for row in rows if row.created_by_user_id == user.id or row.id in editing
+    }
+
+
+def _can_write_diagram(db: Session, diagram: Diagram, user: User) -> bool:
+    return diagram.id in _writable_diagram_ids(db, user, [diagram])
 
 
 def _parse_diagram_uuid(diagram_ref: str) -> uuid.UUID:
@@ -665,27 +677,43 @@ def _get_diagram(
     return diagram
 
 
-def _folder_is_descendant(
-    db: Session, folder_id: int, maybe_descendant_id: int | None
-) -> bool:
-    """Return True if maybe_descendant_id is below folder_id in the folder tree."""
-    current = maybe_descendant_id
-    seen: set[int] = set()
-    while current is not None and current not in seen:
-        if current == folder_id:
-            return True
-        seen.add(current)
-        current = db.query(Folder.parent_id).filter(Folder.id == current).scalar()
-    return False
-
-
-def _get_folder(db: Session, folder_id: int | None) -> Folder | None:
+def _named_folder(db: Session, folder_id: uuid.UUID | None) -> Folder | None:
+    """The folder a request body names by its UUID, or None for no folder."""
     if folder_id is None:
         return None
-    folder = db.query(Folder).filter(Folder.id == folder_id).one_or_none()
-    if not folder:
-        raise HTTPException(status_code=400, detail="folder_id does not exist")
+    folder = db.query(Folder).filter(Folder.uuid == folder_id).one_or_none()
+    if folder is None:
+        raise HTTPException(status_code=400, detail="Unknown folder")
     return folder
+
+
+def _routed_folder(db: Session, folder_ref: str) -> Folder:
+    """The folder a path names by its UUID, in its one spelling (try_uuid)."""
+    parsed = try_uuid(folder_ref)
+    folder = (
+        db.query(Folder).filter(Folder.uuid == parsed).one_or_none()
+        if parsed is not None
+        else None
+    )
+    if folder is None:
+        raise HTTPException(status_code=404, detail="Folder not found")
+    return folder
+
+
+def _folder_name(
+    db: Session, name: str, parent: Folder | None, folder: Folder | None = None
+) -> str:
+    """The folder's name, refused when blank or when a sibling has it.
+
+    Called after validate_parent, whose lock serialises folder changes.
+    """
+    name = clean_text(
+        name, max_len=200, required=True, label="Folder name", single_line=True
+    )
+    refuse_sibling_name(
+        db, Folder, name, parent.id if parent else None, folder.id if folder else None
+    )
+    return name
 
 
 def _current_version(db: Session, diagram: Diagram) -> DiagramVersion | None:
@@ -727,15 +755,17 @@ def _ensure_lock_allows_write(db: Session, diagram: Diagram, user: User) -> None
         raise HTTPException(status_code=423, detail="Diagram is locked by another user")
 
 
-def _folder_to_dict(row: Folder) -> dict:
+def _folder_to_dict(row: Folder, diagram_count: int = 0) -> dict:
+    """A folder as KEEN's document folders are given: named by its UUID, with
+    its parent's UUID and the number of diagrams filed in it that the reader
+    may see."""
     return {
-        "id": row.id,
-        "uuid": str(row.uuid),
+        "id": str(row.uuid),
         "name": row.name,
-        "slug": row.slug,
+        "parent_id": str(row.parent.uuid) if row.parent else None,
         "description": row.description,
-        "parent_id": row.parent_id,
         "sort_order": row.sort_order,
+        "diagram_count": diagram_count,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     }
@@ -752,7 +782,7 @@ def _diagram_summary(db: Session, row: Diagram) -> dict:
         "name": row.name,
         "slug": row.slug,
         "description": row.description,
-        "folder_id": row.folder_id,
+        "folder_id": str(row.folder.uuid) if row.folder else None,
         "folder_name": row.folder.name if row.folder else None,
         "visibility": _diagram_visibility(row),
         "public_token": row.public_token if public else None,
@@ -980,8 +1010,13 @@ def _version_to_dict(row: DiagramVersion, *, include_xml: bool = False) -> dict:
 
 @router.get("/v1/folders")
 def list_folders(
-    _: User = Depends(require_authenticated), db: Session = Depends(get_db)
+    user: User = Depends(require_authenticated), db: Session = Depends(get_db)
 ):
+    """Every folder, with the diagrams in each that this account may read.
+
+    Counts follow the read rule of the listing, so a folder's count, the
+    total and the unfiled count say nothing of diagrams the reader cannot see.
+    """
     rows = (
         db.query(Folder)
         .order_by(
@@ -991,7 +1026,18 @@ def list_folders(
         )
         .all()
     )
-    return {"items": [_folder_to_dict(row) for row in rows]}
+    counts: dict[int | None, int] = {
+        folder_id: count
+        for folder_id, count in _diagram_query_for_user(db, user)
+        .order_by(None)
+        .with_entities(Diagram.folder_id, func.count(Diagram.id))
+        .group_by(Diagram.folder_id)
+    }
+    return {
+        "items": [_folder_to_dict(row, counts.get(row.id, 0)) for row in rows],
+        "total": sum(counts.values()),
+        "unfiled_count": counts.get(None, 0),
+    }
 
 
 @router.post("/v1/folders")
@@ -1002,11 +1048,13 @@ def create_folder(
     db: Session = Depends(get_db),
 ):
     _require_perm(db, user, PERM_FOLDER_MANAGE, "Folder management")
-    _get_folder(db, payload.parent_id)
+    parent = _named_folder(db, payload.parent_id)
+    validate_parent(db, Folder, parent.id if parent else None)
+    name = _folder_name(db, payload.name, parent)
     row = Folder(
-        name=payload.name.strip(),
-        slug=_slugify(payload.name),
-        parent_id=payload.parent_id,
+        name=name,
+        slug=_slugify(name),
+        parent=parent,
         description=(payload.description or "").strip() or None,
         sort_order=int(payload.sort_order or 0),
         created_by_user_id=user.id,
@@ -1031,32 +1079,28 @@ def create_folder(
 
 @router.patch("/v1/folders/{folder_id}")
 def update_folder(
-    folder_id: DbId,
+    folder_id: str,
     payload: FolderUpdatePayload,
     request: Request,
     user: User = Depends(require_authenticated),
     db: Session = Depends(get_db),
 ):
     _require_perm(db, user, PERM_FOLDER_MANAGE, "Folder management")
-    row = db.query(Folder).filter(Folder.id == folder_id).one_or_none()
-    if not row:
-        raise HTTPException(status_code=404, detail="Folder not found")
+    row = _routed_folder(db, folder_id)
     before = folder_changelog_state(row)
-    if payload.name is not None:
-        row.name = payload.name.strip()
-        row.slug = _slugify(row.name)
-    if "parent_id" in payload.model_fields_set:
-        if payload.parent_id == row.id:
-            raise HTTPException(
-                status_code=400, detail="Folder cannot be parent of itself"
-            )
-        _get_folder(db, payload.parent_id)
-        if _folder_is_descendant(db, row.id, payload.parent_id):
-            raise HTTPException(
-                status_code=400,
-                detail="Folder cannot be moved under its own descendant",
-            )
-        row.parent_id = payload.parent_id
+    parent = (
+        _named_folder(db, payload.parent_id)
+        if "parent_id" in payload.model_fields_set
+        else row.parent
+    )
+    # A rename takes the lock too, so the sibling check below is serialised.
+    validate_parent(db, Folder, parent.id if parent else None, row.id)
+    name = _folder_name(
+        db, payload.name if payload.name is not None else row.name, parent, row
+    )
+    row.name = name
+    row.slug = _slugify(name)
+    row.parent = parent
     if payload.description is not None:
         row.description = payload.description.strip() or None
     if payload.sort_order is not None:
@@ -1076,20 +1120,31 @@ def update_folder(
     )
     db.commit()
     db.refresh(row)
-    return _folder_to_dict(row)
+    count = _diagram_query_for_user(db, user).filter(Diagram.folder_id == row.id)
+    return _folder_to_dict(row, count.order_by(None).count())
 
 
 @router.delete("/v1/folders/{folder_id}")
 def delete_folder(
-    folder_id: DbId,
+    folder_id: str,
     request: Request,
     user: User = Depends(require_authenticated),
     db: Session = Depends(get_db),
 ):
+    """Delete a folder with no folders inside it; its diagrams become unfiled.
+
+    Diagrams stay where they are filed for whoever may read them, and a folder
+    manager may not see every diagram, so a folder holding diagrams is still
+    deleted. Folders inside it are moved out first, as in KEEN.
+    """
     _require_perm(db, user, PERM_FOLDER_MANAGE, "Folder management")
-    row = db.query(Folder).filter(Folder.id == folder_id).one_or_none()
-    if not row:
-        raise HTTPException(status_code=404, detail="Folder not found")
+    row = _routed_folder(db, folder_id)
+    # Serialised with moves, so no folder arrives inside it while it goes.
+    lock_hierarchy(db, Folder)
+    if db.query(Folder.id).filter(Folder.parent_id == row.id).first() is not None:
+        raise HTTPException(
+            status_code=409, detail="Move the folders inside this folder out first"
+        )
     before = folder_changelog_state(row)
     db.query(Diagram).filter(Diagram.folder_id == row.id).update(
         {"folder_id": None}, synchronize_session=False
@@ -1098,7 +1153,7 @@ def delete_folder(
     record_entity_changelog(
         db,
         entity_type="folder",
-        entity_id=folder_id,
+        entity_id=row.id,
         action="deleted",
         before=before,
         after=None,
@@ -1113,7 +1168,8 @@ def delete_folder(
 @router.get("/v1/diagrams")
 def list_diagrams(
     q: Annotated[str | None, Query(max_length=200)] = None,
-    folder_id: Annotated[int | None, Query(ge=1, le=DB_INT_MAX)] = None,
+    folder_id: uuid.UUID | None = None,
+    unfiled: bool = False,
     visibility: Annotated[str | None, Query(max_length=32)] = None,
     diagram_type: Annotated[str | None, Query(max_length=32)] = None,
     tags: Annotated[str | None, Query(max_length=2000)] = None,
@@ -1123,8 +1179,18 @@ def list_diagrams(
     db: Session = Depends(get_db),
 ):
     qry = _diagram_query_for_user(db, user)
-    if folder_id is not None:
-        qry = qry.filter(Diagram.folder_id == folder_id)
+    if unfiled and folder_id is not None:
+        raise HTTPException(
+            status_code=400, detail="Choose a folder or unfiled diagrams, not both"
+        )
+    if unfiled:
+        qry = qry.filter(Diagram.folder_id.is_(None))
+    elif folder_id is not None:
+        # An unknown folder holds nothing.
+        qry = qry.filter(
+            Diagram.folder_id
+            == db.query(Folder.id).filter(Folder.uuid == folder_id).scalar_subquery()
+        )
     if visibility:
         qry = qry.filter(Diagram.visibility == _normalize_visibility(visibility))
     if diagram_type:
@@ -1156,11 +1222,16 @@ def list_diagrams(
         .offset(offset)
         .all()
     )
+    # Whether the reader may change each diagram (file it in a folder, say).
+    writable = _writable_diagram_ids(db, user, rows)
     return {
         "total": total,
         "limit": limit,
         "offset": offset,
-        "items": [_diagram_summary(db, row) for row in rows],
+        "items": [
+            {**_diagram_summary(db, row), "can_write": row.id in writable}
+            for row in rows
+        ],
     }
 
 
@@ -1480,7 +1551,7 @@ def create_diagram(
     db: Session = Depends(get_db),
 ):
     _require_perm(db, user, PERM_DIAGRAM_WRITE, "Diagram write")
-    _get_folder(db, payload.folder_id)
+    folder = _named_folder(db, payload.folder_id)
     diagram_type, source_text, svg_xml = _source_for_create(payload)
     visibility = _normalize_visibility(payload.visibility)
     _ensure_diagram_tags(db, payload.tags)
@@ -1488,7 +1559,7 @@ def create_diagram(
         name=payload.name.strip(),
         slug=_slugify(payload.name),
         description=(payload.description or "").strip() or None,
-        folder_id=payload.folder_id,
+        folder=folder,
         diagram_type=diagram_type,
         visibility=visibility,
         public_token=_new_public_token(),
@@ -1566,7 +1637,7 @@ def clone_diagram(
         name=f"{source.name} (copy)",
         slug=_slugify(f"{source.name} copy"),
         description=source.description,
-        folder_id=source.folder_id,
+        folder=source.folder,
         diagram_type=source_version.diagram_type or source.diagram_type or "bpmn",
         # A copy belongs to whoever made it: it starts private, whatever the
         # source's visibility, and carries none of the source's sharing.
@@ -1676,8 +1747,7 @@ def update_diagram(
     if payload.description is not None:
         diagram.description = payload.description.strip() or None
     if "folder_id" in payload.model_fields_set:
-        _get_folder(db, payload.folder_id)
-        diagram.folder_id = payload.folder_id
+        diagram.folder = _named_folder(db, payload.folder_id)
     if "visibility" in payload.model_fields_set:
         visibility = _normalize_visibility(payload.visibility)
         if diagram.visibility == "public" and visibility != "public":

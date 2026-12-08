@@ -27,6 +27,8 @@
     appId: "midena",
     appName: "MIDENA",
     brandIcon: "/favicon.svg",
+    // MIDENA's mark is its own coloured tile, shown at its native size.
+    brandIconTile: true,
     brandHref: "/index.html",
     auth: {
       meEndpoint: "/api/v1/me",
