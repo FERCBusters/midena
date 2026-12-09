@@ -515,9 +515,10 @@ def test_the_browsers_style_allowlist_is_the_apis():
         "colourKeys": sorted(browser["colourKeys"]),
         "flagKeys": sorted(browser["flagKeys"]),
     } == api
-    # The comparison notices one key that differs.
+    # The comparison notices one key that differs, and a different id rule.
     browser["enumKeys"]["shape"].append("image")
     assert browser != api
+    assert {**api, "idPattern": "[A-Za-z0-9_.:-]{0,128}"} != api
 
 
 # -- through the application -----------------------------------------------------

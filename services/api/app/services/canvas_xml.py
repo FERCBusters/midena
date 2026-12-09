@@ -62,7 +62,9 @@ DEFAULT_CANVAS_XML = (
     "</root></mxGraphModel>"
 )
 
-_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+# A cell id: pages/canvas-model.js holds the same rule (style_rules shares it).
+ID_PATTERN = r"[A-Za-z0-9_.:-]{1,128}"
+_ID = re.compile(ID_PATTERN)
 # Plain decimals only: no exponent, no infinity, no NaN.
 _NUMBER = re.compile(r"-?(?:\d{1,8}(?:\.\d{1,12})?|\.\d{1,12})")
 _STYLE_KEY = re.compile(r"[A-Za-z]{1,40}")
@@ -241,8 +243,10 @@ class CanvasError(ValueError):
 
 
 def style_rules() -> dict:
-    """The style allowlist as data, as pages/canvas-model.js holds it."""
+    """The style allowlist and the cell id rule as data, as
+    pages/canvas-model.js holds them."""
     return {
+        "idPattern": ID_PATTERN,
         "colourPattern": COLOUR_PATTERN,
         "colourKeys": sorted(COLOUR_KEYS),
         "flagKeys": sorted(FLAG_KEYS),

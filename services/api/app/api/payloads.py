@@ -6,7 +6,14 @@ from typing import Annotated, Any, Literal
 
 from mosp.security.passwords import MAX_PASSWORD_LENGTH
 from mosp.security.urls import external_url
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictInt,
+    field_validator,
+)
 
 from app.api.deps import DB_INT_MAX
 from app.core.diagram_types import (
@@ -452,18 +459,20 @@ class DiagramCommentUpdatePayload(BaseModel):
     is_resolved: bool | None = None
 
 
+# The element an element link is attached to, held to one rule wherever it
+# is given: when the link is made and when it is moved to another element.
+LinkElementId = Annotated[
+    str, BeforeValidator(_clean_element_id), Field(min_length=1, max_length=255)
+]
+
+
 class DiagramEntityLinkPayload(BaseModel):
-    element_id: str = Field(min_length=1, max_length=255)
+    element_id: LinkElementId
     label: str = Field(min_length=1, max_length=512)
     url: str = Field(min_length=1, max_length=4000)
     entity_type: str | None = Field(default=None, max_length=80)
     entity_ref: str | None = Field(default=None, max_length=512)
     metadata: dict[str, Any] = Field(default_factory=dict)
-
-    @field_validator("element_id", mode="before")
-    @classmethod
-    def _element(cls, v):
-        return _clean_element_id(v)
 
     @field_validator("metadata", mode="before")
     @classmethod
@@ -479,6 +488,14 @@ class DiagramEntityLinkPayload(BaseModel):
         if not s:
             return None
         return external_url(s, allow_relative=True)
+
+
+class DiagramEntityLinkMovePayload(BaseModel):
+    """An element link moved to another element of the same diagram."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    element_id: LinkElementId
 
 
 class DiagramMetadataLinkPayload(BaseModel):

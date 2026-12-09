@@ -263,7 +263,7 @@
 
           <div class="card-body inspector-pane" id="inspectorComments" role="tabpanel" aria-labelledby="inspectorTabComments" tabindex="0" hidden>
             <div class="small text-body-secondary mb-2" id="commentHelp">Comments can be attached to the selected diagram element.</div>
-            <form id="commentForm" class="mb-3"><label class="visually-hidden" for="commentBody">Comment</label><textarea class="form-control mb-2" id="commentBody" rows="2" placeholder="Add a comment" maxlength="8000"></textarea><button class="btn btn-sm btn-outline-primary" type="submit">Comment</button></form>
+            <form id="commentForm" class="mb-3"><label class="visually-hidden" for="commentBody">Comment</label><textarea class="form-control mb-2" id="commentBody" rows="2" placeholder="Add a comment" maxlength="8000"></textarea><p class="small text-body-secondary mb-2" id="commentUnsavedNote" role="note" hidden><i class="bi bi-info-circle me-1" aria-hidden="true"></i>This item isn't in a saved version yet. Others see the comment on it once you save.</p><button class="btn btn-sm btn-outline-primary" type="submit">Comment</button></form>
             <div class="btn-group btn-group-sm mb-2 w-100" role="group" aria-label="Show comments">
               <input type="radio" class="btn-check" name="commentFilter" id="commentFilterOpen" value="open" autocomplete="off" checked>
               <label class="btn btn-outline-secondary" for="commentFilterOpen">Open</label>
@@ -282,14 +282,16 @@
 
           <div class="card-body inspector-pane" id="inspectorLinks" role="tabpanel" aria-labelledby="inspectorTabLinks" tabindex="0" hidden>
             <section class="mb-4" id="entityLinkCard" aria-labelledby="entityLinkCardTitle">
-              <h2 class="h6" id="entityLinkCardTitle">Selected element links</h2>
+              <h2 class="h6" id="entityLinkCardTitle">Element links</h2>
               <div class="small text-body-secondary mb-2" id="selectionInfo">Select an element to link it.</div>
               <div id="entityLinks" class="mb-2"></div>
               <form id="entityLinkForm" class="vstack gap-2">
                 <label class="visually-hidden" for="entityLabel">Label shown on diagram</label><input class="form-control form-control-sm" id="entityLabel" placeholder="Label shown on diagram" required>
                 <label class="visually-hidden" for="entityUrl">URL to open</label><input class="form-control form-control-sm" id="entityUrl" placeholder="URL to open" required>
+                <p class="small text-body-secondary mb-0" id="entityLinkUnsavedNote" role="note" hidden><i class="bi bi-info-circle me-1" aria-hidden="true"></i>This item isn't in a saved version yet. Others see the link once you save.</p>
                 <button class="btn btn-sm btn-outline-primary" type="submit">Add link</button>
               </form>
+              <div id="otherEntityLinks" class="mt-3"></div>
             </section>
             <section aria-labelledby="metadataLinkTitle">
               <h2 class="h6 d-flex justify-content-between align-items-center" id="metadataLinkTitle"><span>Metadata links</span><span class="badge text-bg-secondary" id="metadataLinkCount">0</span></h2>

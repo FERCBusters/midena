@@ -505,8 +505,12 @@
         });
         eventBus.on("contextPad.open", scheduleBpmnContextPadReposition);
         eventBus.on("canvas.viewbox.changed", scheduleBpmnContextPadReposition);
-        // Every modelling step, undo and redo included, is a change to keep.
-        eventBus.on("commandStack.changed", () => markEditorChanged());
+        // Every modelling step, undo and redo included, is a change to keep,
+        // and may add or remove an element a link is attached to.
+        eventBus.on("commandStack.changed", () => {
+          markEditorChanged();
+          page.renderSelection();
+        });
       }
       if (xml) await page.modeler.importXML(xml);
       resizeCanvas();

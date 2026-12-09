@@ -69,6 +69,8 @@ GATED_WRITES = {
     ("POST", "/v1/diagrams/{diagram_ref}/lock"): PERM_DIAGRAM_WRITE,
     ("POST", "/v1/diagrams/{diagram_ref}/comments"): PERM_DIAGRAM_COMMENT,
     ("POST", "/v1/diagrams/{diagram_ref}/entity-links"): PERM_DIAGRAM_WRITE,
+    # Moving an element link to another element of its diagram.
+    ("PATCH", "/v1/entity-links/{link_id}"): PERM_DIAGRAM_WRITE,
     ("DELETE", "/v1/entity-links/{link_id}"): PERM_DIAGRAM_WRITE,
     ("POST", "/v1/diagrams/{diagram_ref}/metadata-links"): PERM_DIAGRAM_WRITE,
     ("DELETE", "/v1/metadata-links/{link_id}"): PERM_DIAGRAM_WRITE,

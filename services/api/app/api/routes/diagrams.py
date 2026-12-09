@@ -43,6 +43,7 @@ from app.api.payloads import (
     DiagramCommentCreatePayload,
     DiagramCommentUpdatePayload,
     DiagramCreatePayload,
+    DiagramEntityLinkMovePayload,
     DiagramEntityLinkPayload,
     DiagramLockPayload,
     DiagramMetadataLinkPayload,
@@ -2445,6 +2446,64 @@ def list_entity_links(
     return {"items": _entity_links_for_diagram(db, diagram.id)}
 
 
+def _link_state(row: DiagramEntityLink) -> dict:
+    """What an element link's history records."""
+    return {
+        "id": row.id,
+        "diagram_id": row.diagram_id,
+        "element_id": row.element_id,
+        "entity_type": row.entity_type,
+        "entity_ref": row.entity_ref,
+        "url": row.url,
+    }
+
+
+def _diagram_for_link_write(db: Session, diagram_ref: str, user: User) -> Diagram:
+    """The diagram an element link is made, moved or deleted on, its row taken
+    for the change: one rule for the three. The account must be able to change
+    the diagram (403), and nobody else may hold its edit lock (423)."""
+    diagram = _get_diagram(db, diagram_ref, user, require_write=True, for_update=True)
+    _ensure_lock_allows_write(db, diagram, user)
+    return diagram
+
+
+def _entity_link_for_write(
+    db: Session, link_id: int, user: User
+) -> tuple[DiagramEntityLink, Diagram]:
+    """An element link and its diagram, taken for a change. A link that does
+    not exist and one on a diagram the account cannot read are the same 404."""
+    diagram_uuid = (
+        db.query(Diagram.uuid)
+        .join(DiagramEntityLink, DiagramEntityLink.diagram_id == Diagram.id)
+        .filter(DiagramEntityLink.id == link_id)
+        .scalar()
+    )
+    if diagram_uuid is None:
+        raise HTTPException(status_code=404, detail="Entity link not found")
+    try:
+        diagram = _diagram_for_link_write(db, str(diagram_uuid), user)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(
+                status_code=404, detail="Entity link not found"
+            ) from None
+        raise
+    # Read again under the diagram's row: a change that held it first may
+    # have moved or deleted the link.
+    row = (
+        db.query(DiagramEntityLink)
+        .filter(
+            DiagramEntityLink.id == link_id,
+            DiagramEntityLink.diagram_id == diagram.id,
+        )
+        .populate_existing()
+        .one_or_none()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Entity link not found")
+    return row, diagram
+
+
 @router.post("/v1/diagrams/{diagram_ref}/entity-links")
 def create_entity_link(
     diagram_ref: str,
@@ -2453,7 +2512,7 @@ def create_entity_link(
     user: User = Depends(require_authenticated),
     db: Session = Depends(get_db),
 ):
-    diagram = _get_diagram(db, diagram_ref, user, require_write=True)
+    diagram = _diagram_for_link_write(db, diagram_ref, user)
     label = payload.label.strip()
     row = DiagramEntityLink(
         diagram_id=diagram.id,
@@ -2479,14 +2538,44 @@ def create_entity_link(
         entity_id=row.id,
         action="created",
         before=None,
-        after={
-            "id": row.id,
-            "diagram_id": diagram.id,
-            "element_id": row.element_id,
-            "entity_type": row.entity_type,
-            "entity_ref": row.entity_ref,
-            "url": row.url,
-        },
+        after=_link_state(row),
+        user=user,
+        request_method=request.method,
+        request_path=request.url.path,
+    )
+    db.commit()
+    db.refresh(row)
+    return _entity_link_to_dict(row)
+
+
+@router.patch("/v1/entity-links/{link_id}")
+def move_entity_link(
+    link_id: DbId,
+    payload: DiagramEntityLinkMovePayload,
+    request: Request,
+    user: User = Depends(require_authenticated),
+    db: Session = Depends(get_db),
+):
+    """Moves an element link to another element of its diagram: a link whose
+    element has gone from the drawing (removed, renamed, or never saved) is
+    attached again."""
+    row, _ = _entity_link_for_write(db, link_id, user)
+    before = _link_state(row)
+    row.element_id = payload.element_id
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="That element already has this link"
+        ) from None
+    record_entity_changelog(
+        db,
+        entity_type="diagram_entity_link",
+        entity_id=row.id,
+        action="updated",
+        before=before,
+        after=_link_state(row),
         user=user,
         request_method=request.method,
         request_path=request.url.path,
@@ -2503,22 +2592,8 @@ def delete_entity_link(
     user: User = Depends(require_authenticated),
     db: Session = Depends(get_db),
 ):
-    row = (
-        db.query(DiagramEntityLink)
-        .filter(DiagramEntityLink.id == link_id)
-        .one_or_none()
-    )
-    if not row:
-        raise HTTPException(status_code=404, detail="Entity link not found")
-    _get_diagram(db, str(row.diagram.uuid), user, require_write=True)
-    before = {
-        "id": row.id,
-        "diagram_id": row.diagram_id,
-        "element_id": row.element_id,
-        "entity_type": row.entity_type,
-        "entity_ref": row.entity_ref,
-        "url": row.url,
-    }
+    row, _ = _entity_link_for_write(db, link_id, user)
+    before = _link_state(row)
     db.delete(row)
     record_entity_changelog(
         db,

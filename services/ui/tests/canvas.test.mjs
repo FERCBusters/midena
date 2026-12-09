@@ -595,6 +595,70 @@ test("changes are kept as the draft, and a save sends the model with its picture
   );
 });
 
+// Every cell the editor writes has an id the API accepts. maxGraph's
+// ConnectionHandler adds each connector drawn by dragging with the id "",
+// which it keeps (it makes ids only for null ones), so the first drawn
+// connector was refused on save with "an id is 1 to 128 letters...".
+function storedIds(xml) {
+  return [...xml.matchAll(/<mxCell\b[^>]*?\bid="([^"]*)"/g)].map((m) => m[1]);
+}
+
+test("connectors drawn by dragging are saved with ids the API accepts", async (t) => {
+  const p = await canvasPage(t);
+  const C = p.window.MIDENA_CANVAS;
+  const graph = p.graph();
+  C.insert("rectangle");
+  C.insert("ellipse");
+  const [a, b, c] = graph.getChildVertices(graph.getDefaultParent());
+  const connections = graph.getPlugin("ConnectionHandler");
+  // The handler's own path for a drag that ends on a shape.
+  const drag = () => new p.window.MouseEvent("mouseup");
+  connections.connect(a, b, drag());
+  connections.connect(b, c, drag());
+  await p.wait();
+  const rule = new RegExp(
+    `^(?:${p.window.MIDENA_CANVAS_MODEL.RULES.idPattern})$`,
+  );
+  const ids = storedIds(C.source());
+  assert.equal(graph.getChildEdges(graph.getDefaultParent()).length, 2);
+  assert.deepEqual(
+    ids.filter((id) => !rule.test(id)),
+    [],
+    ids.join(" "),
+  );
+  assert.equal(new Set(ids).size, ids.length);
+  const [draft] = p.drafts().slice(-1);
+  assert.deepEqual(
+    storedIds(draft.source_text).filter((id) => !rule.test(id)),
+    [],
+  );
+});
+
+test("the id check catches the empty id maxGraph gives a dragged connector", async (t) => {
+  const p = await canvasPage(t);
+  const rule = new RegExp(
+    `^(?:${p.window.MIDENA_CANVAS_MODEL.RULES.idPattern})$`,
+  );
+  const ids = storedIds(
+    '<mxCell id="0" /><mxCell id="" parent="1" edge="1" />',
+  );
+  assert.deepEqual(
+    ids.filter((id) => !rule.test(id)),
+    [""],
+  );
+  // And maxGraph alone keeps it: without MIDENA's guard the model stores "".
+  const mg = p.window.MaxGraph;
+  const bare = new mg.Graph(p.doc.createElement("div"));
+  const parent = bare.getDefaultParent();
+  const x = bare.insertVertex({ parent, position: [0, 0], size: [10, 10] });
+  const y = bare.insertVertex({ parent, position: [50, 0], size: [10, 10] });
+  const edge = bare
+    .getPlugin("ConnectionHandler")
+    .insertEdge(parent, "", "", x, y, {});
+  assert.equal(edge.getId(), "");
+  bare.destroy();
+});
+
 test("a canvas save refused for a newer version offers reload or save, without a text comparison", async (t) => {
   const p = await canvasPage(t, { theirs: true });
   p.window.MIDENA_CANVAS.insert("decision");

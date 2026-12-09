@@ -1,11 +1,12 @@
 // The diagram page's inspector: a panel of tabs beside the editor. Details
 // (name, description, tags and folder, saved together), Comments (with their
 // markers on the drawing, an open/resolved filter and deletion that can be
-// undone), Versions (filled by pages/diagram-versions.js) and Links (links
-// on the selected element and links about the whole diagram). Which tab is
-// chosen, and whether the panel is open, is remembered in this browser; it
-// opens by default on wide screens. Below the md breakpoint it lies over the
-// page: it takes the focus as it opens and gives it back as it closes, with
+// undone), Versions (filled by pages/diagram-versions.js) and Links (every
+// element's links, grouped by element with the selected one first, links
+// whose element the drawing lacks, and links about the whole diagram).
+// Which tab is chosen, and whether the panel is open, is remembered in this
+// browser; it opens by default on wide screens. Below the md breakpoint it
+// lies over the page: it takes the focus as it opens and gives it back as it closes, with
 // its close button or Escape. A flowchart's or sequence diagram's Details
 // also hold its text alternative (Mermaid's accTitle and accDescr), read
 // from and written into the source. The API decides who may change what;
@@ -444,62 +445,273 @@
       return "BPMN element";
     }
 
-    function renderedElementLabel(elementId) {
-      return page.renderedDiagramTargets.get(elementId)?.label || elementId;
+    // The BPMN element `elementId` names in the modeller, or null.
+    function bpmnElement(elementId) {
+      try {
+        return page.modeler?.get("elementRegistry")?.get(elementId) || null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    // Whether the drawing shown now has the element: a flowchart's or
+    // sequence diagram's drawn items, a BPMN diagram's modelled elements.
+    function onDrawing(elementId) {
+      if (isSequence() || isFlowchart())
+        return page.renderedDiagramTargets.has(elementId);
+      if (isCanvas()) return false;
+      return Boolean(bpmnElement(elementId));
     }
 
     function elementLabel(elementId) {
-      return isSequence() || isFlowchart()
-        ? renderedElementLabel(elementId)
-        : elementId;
+      if (isSequence() || isFlowchart())
+        return page.renderedDiagramTargets.get(elementId)?.label || elementId;
+      const name = bpmnElement(elementId)?.businessObject?.name;
+      return typeof name === "string" && name.trim() ? name.trim() : elementId;
+    }
+
+    // --- Whether an element is in the saved version --------------------------
+    // An element added in the editor and not yet saved can be linked and
+    // commented on; others see it once a version holds it. The saved
+    // version's elements are read from what the page keeps of it: a
+    // flowchart's saved source (its node ids), a sequence diagram's saved
+    // drawing (its items, read as the shown drawing's are), a BPMN diagram's
+    // saved XML (the ids of its elements). When that cannot be read, nothing
+    // is said.
+
+    const RENDERED = window.MIDENA_RENDERED;
+    let savedIds = { key: null, ids: null };
+
+    function readSavedIds(type, saved) {
+      if (type === "flowchart")
+        return new Set(
+          page.FLOWCHART.parseFlowchart(saved).nodes.map((entry) =>
+            RENDERED.makeElementId("flowchart", entry.id),
+          ),
+        );
+      if (type === "sequence")
+        return RENDERED.drawingElementIds(saved, "sequence");
+      const doc = new DOMParser().parseFromString(saved, "application/xml");
+      if (doc.getElementsByTagName("parsererror").length) return null;
+      const ids = new Set();
+      for (const element of doc.getElementsByTagName("*")) {
+        const value = element.getAttribute("id");
+        if (value) ids.add(value);
+      }
+      return ids;
+    }
+
+    function savedElementIds() {
+      const type = page.diagramType;
+      if (type === "canvas") return null;
+      const saved =
+        type === "sequence" ? page.diagram?.svg_xml : page.savedSource;
+      if (typeof saved !== "string" || !saved.trim()) return null;
+      const key = `${type}\u0000${saved}`;
+      if (savedIds.key !== key) {
+        let ids = null;
+        try {
+          ids = readSavedIds(type, saved);
+        } catch (_) {
+          ids = null;
+        }
+        savedIds = { key, ids };
+      }
+      return savedIds.ids;
+    }
+
+    // True when the element is known to be missing from the saved version;
+    // false when it is there or when that cannot be told.
+    function unsavedElement(elementId) {
+      if (!elementId) return false;
+      const ids = savedElementIds();
+      return Boolean(ids) && !ids.has(elementId);
+    }
+
+    // The notes in the forms (diagram.html), said again once the link or
+    // comment is added.
+    function sayUnsaved(selector, elementId) {
+      if (unsavedElement(elementId))
+        toast($(selector).textContent.trim(), "info");
+    }
+
+    function renderUnsavedNotes() {
+      const unsaved = unsavedElement(page.selectedElementId);
+      $("#entityLinkUnsavedNote").hidden = !unsaved || isCanvas();
+      $("#commentUnsavedNote").hidden = !unsaved || isCanvas();
+    }
+
+    // --- The Links tab -----------------------------------------------------
+    // Every element link is listed, grouped by its element: the selected
+    // element's first and marked, with the form that adds to it; then the
+    // other elements on the drawing; then links whose element the drawing
+    // does not have, which can be deleted or moved to the selected element.
+
+    function linkUrl(link) {
+      return `/api/v1/entity-links/${encodeURIComponent(link.id)}`;
+    }
+
+    function linkText(link) {
+      const text = node("div", "text-break");
+      text.append(
+        node(
+          "div",
+          "fw-semibold",
+          String(link.label || link.entity_ref || "Link"),
+        ),
+        linkOrText(link.url, String(link.url || ""), "small"),
+      );
+      return text;
+    }
+
+    function linkRow(link) {
+      const row = node(
+        "li",
+        "d-flex justify-content-between align-items-start gap-2 border rounded p-2 mb-2",
+      );
+      row.dataset.entityLink = String(link.id);
+      row.append(
+        linkText(link),
+        deleteButton("Delete link", () => removeLink(link)),
+      );
+      return row;
+    }
+
+    // Why a link cannot be moved to the selected element now, or "".
+    function moveRefusal() {
+      if (!page.diagram?.can_write)
+        return "You can view this diagram but not change its links.";
+      if (page.lockedOut)
+        return `${page.diagram?.locked_by || "Someone else"} is editing this diagram.`;
+      if (!page.selectedElementId)
+        return `Select a ${itemLabel()} on the drawing to move this link to it.`;
+      return "";
+    }
+
+    function detachedRow(link) {
+      const row = node("li", "border rounded p-2 mb-2");
+      row.dataset.entityLink = String(link.id);
+      const text = linkText(link);
+      text.append(
+        node(
+          "div",
+          "small text-body-secondary",
+          `Attached to ${String(link.element_id || "")}`,
+        ),
+      );
+      const actions = node("div", "d-flex flex-wrap gap-1 mt-2");
+      const move = node(
+        "button",
+        "btn btn-sm btn-outline-secondary",
+        "Move to selected element",
+      );
+      move.type = "button";
+      move.dataset.moveLink = String(link.id);
+      const refusal = moveRefusal();
+      move.disabled = Boolean(refusal);
+      move.title =
+        refusal || `Move this link to ${elementLabel(page.selectedElementId)}`;
+      move.addEventListener("click", () => moveLink(link));
+      const remove = node("button", "btn btn-sm btn-outline-danger", "Delete");
+      remove.type = "button";
+      remove.dataset.deleteLink = String(link.id);
+      remove.addEventListener("click", () => removeLink(link));
+      actions.append(move, remove);
+      row.append(text, actions);
+      return row;
+    }
+
+    function linkGroup(elementId, links, { selected = false } = {}) {
+      const group = node(
+        "section",
+        `entity-link-group mb-3${selected ? " entity-link-group-selected" : ""}`,
+      );
+      group.dataset.element = elementId;
+      const heading = node("h3", "h6 small fw-semibold mb-2 text-break");
+      heading.append(elementLabel(elementId));
+      if (selected)
+        heading.append(" ", node("span", "badge text-bg-primary", "Selected"));
+      const list = node("ul", "list-unstyled mb-0");
+      list.append(...links.map(linkRow));
+      group.append(
+        heading,
+        links.length ? list : emptyNote("No links for this element."),
+      );
+      return group;
+    }
+
+    function detachedGroup(links) {
+      const group = node("section", "entity-link-group entity-link-detached");
+      group.append(
+        node("h3", "h6 small fw-semibold mb-1", "Not on the drawing"),
+        node(
+          "p",
+          "small text-body-secondary mb-2",
+          "Its item may be in an unsaved draft, removed, or renamed.",
+        ),
+      );
+      const list = node("ul", "list-unstyled mb-0");
+      list.append(...links.map(detachedRow));
+      group.append(list);
+      return group;
     }
 
     function renderSelection() {
-      const info = $("#selectionInfo");
-      const list = $("#entityLinks");
-      if (!page.selectedElementId) {
-        info.textContent = `Select a ${itemLabel()} to link it or attach comments.`;
-        list.replaceChildren();
-        renderLinkCount();
-        return;
+      const selected = page.selectedElementId;
+      $("#selectionInfo").textContent = selected
+        ? `Selected ${itemLabel()}: ${elementLabel(selected)}`
+        : `Select a ${itemLabel()} to link it or attach comments.`;
+      const byElement = new Map();
+      for (const link of isCanvas() ? [] : page.links) {
+        const key = String(link.element_id || "");
+        if (!byElement.has(key)) byElement.set(key, []);
+        byElement.get(key).push(link);
       }
-      info.textContent = `Selected ${itemLabel()}: ${elementLabel(page.selectedElementId)}`;
-      const items = page.links.filter(
-        (l) => l.element_id === page.selectedElementId,
+      $("#entityLinks").replaceChildren(
+        ...(selected
+          ? [
+              linkGroup(selected, byElement.get(selected) || [], {
+                selected: true,
+              }),
+            ]
+          : []),
       );
-      if (!items.length) {
-        list.replaceChildren(emptyNote("No links for this element."));
-        renderLinkCount();
-        return;
+      const others = [];
+      const detached = [];
+      for (const [elementId, links] of byElement) {
+        if (elementId === selected) continue;
+        if (onDrawing(elementId)) others.push(linkGroup(elementId, links));
+        else detached.push(...links);
       }
-      list.replaceChildren(
-        ...items.map((l) => {
-          const row = node(
-            "div",
-            "d-flex justify-content-between align-items-start gap-2 border rounded p-2 mb-2",
-          );
-          const text = node("div", "text-break");
-          text.append(
-            node("div", "fw-semibold", l.label || l.entity_ref || "Link"),
-            linkOrText(l.url, String(l.url || ""), "small"),
-          );
-          row.append(
-            text,
-            deleteButton("Delete link", () =>
-              removeLink(`/api/v1/entity-links/${encodeURIComponent(l.id)}`),
-            ),
-          );
-          return row;
-        }),
-      );
+      if (detached.length) others.push(detachedGroup(detached));
+      $("#otherEntityLinks").replaceChildren(...others);
+      renderUnsavedNotes();
       renderLinkCount();
     }
 
-    async function removeLink(url) {
+    async function removeLink(link) {
       try {
-        await api(url, { method: "DELETE" });
+        await api(linkUrl(link), { method: "DELETE" });
         await loadLinks();
       } catch (err) {
+        if (err.status === 423) page.editLock?.blocked();
+        toast(err.message, "error");
+      }
+    }
+
+    // Moves a link whose element the drawing lacks to the selected element.
+    async function moveLink(link) {
+      const elementId = page.selectedElementId;
+      if (!elementId || moveRefusal()) return;
+      try {
+        await api(linkUrl(link), {
+          method: "PATCH",
+          body: { element_id: elementId },
+        });
+        await loadLinks();
+        toast("Link moved to the selected element.", "success");
+      } catch (err) {
+        if (err.status === 423) page.editLock?.blocked();
         toast(err.message, "error");
       }
     }
@@ -585,18 +797,19 @@
           onSelect: (elementId) => {
             page.selectedElement = null;
             page.selectedElementId = elementId;
-            renderSelection();
             applyRenderedDiagramDecorations();
           },
           onCommentClick: (comment) => {
             page.selectedElement = null;
             page.selectedElementId = comment.element_id || null;
-            renderSelection();
             applyRenderedDiagramDecorations();
             if (comment?.id) highlightComment(comment.id);
           },
         },
       );
+      // The drawing's items name the links' groups and tell which links
+      // the drawing lacks.
+      renderSelection();
     }
 
     function applyAllDecorations() {
@@ -606,6 +819,7 @@
       }
       page.applyEntityLinkDecorations();
       page.applyCommentDecorations();
+      renderSelection();
     }
 
     // --- Comments ----------------------------------------------------------------
@@ -985,14 +1199,16 @@
           return;
         }
         try {
+          const elementId = page.selectedElementId || null;
           await api(`/api/v1/diagrams/${encodeURIComponent(id)}/comments`, {
             method: "POST",
-            body: { body, element_id: page.selectedElementId || null },
+            body: { body, element_id: elementId },
           });
           $("#commentBody").value = "";
           if (commentFilter === "resolved") setCommentFilter("open");
           await loadComments();
           toast("Comment added to the diagram.", "success");
+          sayUnsaved("#commentUnsavedNote", elementId);
         } catch (err) {
           toast(err.message, "error");
         }
@@ -1009,18 +1225,21 @@
           toast("Select a diagram element first.", "warning");
           return;
         }
+        const elementId = page.selectedElementId;
         try {
           await api(`/api/v1/diagrams/${encodeURIComponent(id)}/entity-links`, {
             method: "POST",
             body: {
-              element_id: page.selectedElementId,
+              element_id: elementId,
               label: $("#entityLabel").value,
               url: $("#entityUrl").value,
             },
           });
           $("#entityLinkForm").reset();
           await loadLinks();
+          sayUnsaved("#entityLinkUnsavedNote", elementId);
         } catch (err) {
+          if (err.status === 423) page.editLock?.blocked();
           toast(err.message, "error");
         }
       });

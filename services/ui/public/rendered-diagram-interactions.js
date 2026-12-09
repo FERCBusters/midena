@@ -200,92 +200,140 @@
     return best || textBox;
   }
 
+  // The render ids MIDENA gives Mermaid (diagram-render.js renderMermaid,
+  // pages/diagram-export.js): a prefix and two numbers.
+  const MIDENA_RENDER_ID = /^midena-flowchart-(?:export-)?\d+-\d+-/;
+  const FLOWCHART_PREFIX = "flowchart-";
+
+  // The flowchart node a drawn node group stands for, from the group's id:
+  // Mermaid writes "<render id>-flowchart-<node id>-<n>", or
+  // "flowchart-<node id>-<n>" without a render id. The render id changes
+  // with every drawing, so it is never part of the node's id. Null when the
+  // id is not a node's. The one reading of these ids: links and comments
+  // are attached by it, and the source editor finds a node's line by it.
+  function flowchartNodeId(domId) {
+    let id = String(domId || "");
+    const render = MIDENA_RENDER_ID.exec(id);
+    if (render) id = id.slice(render[0].length);
+    else {
+      // Another renderer's id: up to its last "flowchart-".
+      const at = id.lastIndexOf(FLOWCHART_PREFIX);
+      if (at < 0) return null;
+      id = id.slice(at);
+    }
+    if (!id.startsWith(FLOWCHART_PREFIX)) return null;
+    return id.slice(FLOWCHART_PREFIX.length).replace(/-\d+$/u, "") || null;
+  }
+
   function flowchartNodeRef(group, index, label) {
-    let raw = cleanText(group.getAttribute("data-id") || group.id || "");
-    if (raw.startsWith("flowchart-")) raw = raw.slice("flowchart-".length);
-    raw = raw.replace(/-\d+$/u, "");
+    let raw =
+      cleanText(group.getAttribute("data-id") || "") ||
+      flowchartNodeId(cleanText(group.getAttribute("id") || "")) ||
+      cleanText(group.getAttribute("id") || "").replace(/-\d+$/u, "");
     if (!raw || /^subGraph\d+$/iu.test(raw)) raw = label || `node ${index + 1}`;
     return raw;
   }
 
-  function discoverFlowchartTargets(svg) {
-    const targets = new Map();
-    const nodes = [...svg.querySelectorAll("g.node")].filter(
-      (node) => !node.closest('[data-midena-rendered-overlay-layer="1"]'),
-    );
-    nodes.forEach((node, index) => {
-      const label = nodeText(node) || `Node ${index + 1}`;
-      const ref = flowchartNodeRef(node, index, label);
-      addTarget(
-        targets,
-        makeElementId("flowchart", ref),
-        label,
-        paddedBox(svgBox(node), 4, 4),
-        "flowchart node",
-        node,
-      );
-    });
-    return targets;
+  // The items a drawing offers to link and comment on, in drawing order:
+  // { id, label, kind, node }. The id is what links and comments are
+  // attached to: a flowchart node by its identifier, a sequence participant
+  // by its label, and a sequence message, note or loop label by its place
+  // among them and its text. Ids need no layout, so a saved drawing that is
+  // never shown is read the same way (drawingElementIds).
+  function flowchartItems(svg) {
+    return [...svg.querySelectorAll("g.node")]
+      .filter(
+        (node) => !node.closest('[data-midena-rendered-overlay-layer="1"]'),
+      )
+      .map((node, index) => {
+        const label = nodeText(node) || `Node ${index + 1}`;
+        return {
+          id: makeElementId("flowchart", flowchartNodeRef(node, index, label)),
+          label,
+          kind: "flowchart node",
+          node,
+        };
+      });
   }
 
-  function discoverSequenceTargets(svg) {
-    const targets = new Map();
-    const actorTexts = [...svg.querySelectorAll("text")].filter(
-      (text) => /\bactor\b/i.test(elementClassText(text)) && nodeText(text),
-    );
-    actorTexts.forEach((text) => {
-      const label = nodeText(text);
-      const group = closestUsefulGroup(text, svg, 420, 120);
-      const box = paddedBox(
-        actorBoxForText(text, svg) || svgBox(group) || svgBox(text),
+  function sequenceItems(svg) {
+    const texts = [...svg.querySelectorAll("text")].filter(nodeText);
+    const participants = texts
+      .filter((text) => /\bactor\b/i.test(elementClassText(text)))
+      .map((text) => ({
+        id: makeElementId("sequence:participant", nodeText(text)),
+        label: nodeText(text),
+        kind: "participant",
+        node: text,
+      }));
+    const messages = texts
+      .filter((text) =>
+        /(messageText|noteText|loopText)/i.test(elementClassText(text)),
+      )
+      .map((text, index) => ({
+        id: makeElementId("sequence:message", `${index + 1}:${nodeText(text)}`),
+        label: nodeText(text),
+        kind: "message",
+        node: text,
+      }));
+    return [...participants, ...messages];
+  }
+
+  function drawingItems(svg, diagramType) {
+    return diagramType === "flowchart"
+      ? flowchartItems(svg)
+      : sequenceItems(svg);
+  }
+
+  // Where each item is drawn, in the drawing's own coordinates.
+  function itemBox(item, svg) {
+    if (item.kind === "flowchart node")
+      return paddedBox(svgBox(item.node), 4, 4);
+    if (item.kind === "participant") {
+      const group = closestUsefulGroup(item.node, svg, 420, 120);
+      return paddedBox(
+        actorBoxForText(item.node, svg) || svgBox(group) || svgBox(item.node),
         8,
         6,
       );
-      addTarget(
-        targets,
-        makeElementId("sequence:participant", label),
-        label,
-        box,
-        "participant",
-        text,
-      );
-    });
-
-    const labelledTexts = [...svg.querySelectorAll("text")].filter((text) => {
-      const classes = elementClassText(text);
-      return /(messageText|noteText|loopText)/i.test(classes) && nodeText(text);
-    });
-    labelledTexts.forEach((text, index) => {
-      const label = nodeText(text);
-      const group = closestUsefulGroup(text, svg, 640, 180);
-      const textBox = svgBox(text);
-      const groupBox = svgBox(group);
-      const box = paddedBox(
-        groupBox &&
-          textBox &&
-          groupBox.width <= Math.max(640, textBox.width + 260)
-          ? groupBox
-          : textBox,
-        10,
-        7,
-      );
-      addTarget(
-        targets,
-        makeElementId("sequence:message", `${index + 1}:${label}`),
-        label,
-        box,
-        "message",
-        text,
-      );
-    });
-    return targets;
+    }
+    const group = closestUsefulGroup(item.node, svg, 640, 180);
+    const textBox = svgBox(item.node);
+    const groupBox = svgBox(group);
+    return paddedBox(
+      groupBox &&
+        textBox &&
+        groupBox.width <= Math.max(640, textBox.width + 260)
+        ? groupBox
+        : textBox,
+      10,
+      7,
+    );
   }
 
   function discoverTargets(svg, diagramType) {
-    if (!svg) return new Map();
-    return diagramType === "flowchart"
-      ? discoverFlowchartTargets(svg)
-      : discoverSequenceTargets(svg);
+    const targets = new Map();
+    if (!svg) return targets;
+    for (const item of drawingItems(svg, diagramType))
+      addTarget(
+        targets,
+        item.id,
+        item.label,
+        itemBox(item, svg),
+        item.kind,
+        item.node,
+      );
+    return targets;
+  }
+
+  // The ids of the items a drawing's markup offers (a saved drawing, say),
+  // read without placing it in the page; null when the markup is not an SVG
+  // drawing.
+  function drawingElementIds(markup, diagramType) {
+    return readSvgMarkup(
+      markup,
+      (svg) => new Set(drawingItems(svg, diagramType).map((item) => item.id)),
+    );
   }
 
   function groupByElement(items) {
@@ -971,6 +1019,8 @@
   window.MIDENA_RENDERED = {
     applySvgInteractions,
     discoverTargets,
+    drawingElementIds,
+    flowchartNodeId,
     makeElementId,
     readSvgMarkup,
     safeLinkUrl,

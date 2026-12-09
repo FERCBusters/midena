@@ -113,7 +113,22 @@
     graph.getView().setAllowEval(false);
     // Folding would fetch maxGraph's expand and collapse pictures.
     graph.foldingEnabled = false;
+    keepIdsValid(graph.getDataModel());
     return graph;
+  }
+
+  // Every cell in the model has an id the server accepts. maxGraph makes an
+  // id only for a cell whose id is null, so a cell added with any other id it
+  // cannot store keeps it: its ConnectionHandler adds each connector drawn by
+  // dragging with the id "" (ConnectionHandler.insertEdge), which the server
+  // then refuses on save. Such a cell gets a fresh id as it is added.
+  function keepIdsValid(model) {
+    const cellAdded = model.cellAdded.bind(model);
+    model.cellAdded = (cell) => {
+      if (cell && cell.getId() != null && !MODEL.validId(cell.getId()))
+        cell.setId(null);
+      return cellAdded(cell);
+    };
   }
 
   const editorClasses = new WeakMap();

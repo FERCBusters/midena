@@ -25,9 +25,10 @@
   const MAX_DEPTH = 100;
   const MAX_COORDINATE = 10000000;
 
-  // The style allowlist, as the API holds it (canvas_xml.style_rules();
-  // tests/test_canvas.py checks the two agree).
+  // The style allowlist and the cell id rule, as the API holds them
+  // (canvas_xml.style_rules(); tests/test_canvas.py checks the two agree).
   const RULES = {
+    idPattern: "[A-Za-z0-9_.:-]{1,128}",
     colourPattern: "#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|none",
     colourKeys: [
       "fillColor",
@@ -193,7 +194,7 @@
     ]),
   );
   const EDGE_SHAPES = new Set(["connector", "arrowConnector"]);
-  const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
+  const ID = new RegExp(`^(?:${RULES.idPattern})$`);
   const NUMBER = /^-?(?:\d{1,8}(?:\.\d{1,12})?|\.\d{1,12})$/;
   const POINT_ROLES = new Set(["sourcePoint", "targetPoint", "offset"]);
 
@@ -894,8 +895,14 @@
     return `<?xml version="1.0" encoding="UTF-8"?>\n<mxfile host="MIDENA"><diagram id="midena-page-1" name="Page-1">${modelXml}</diagram></mxfile>\n`;
   }
 
+  // Whether an id is one the server accepts for a cell (canvas_xml._ID).
+  function validId(value) {
+    return typeof value === "string" && ID.test(value);
+  }
+
   window.MIDENA_CANVAS_MODEL = Object.freeze({
     RULES,
+    validId,
     MAX_INFLATED_BYTES,
     MAX_FILE_BYTES,
     looksLikeDrawio,

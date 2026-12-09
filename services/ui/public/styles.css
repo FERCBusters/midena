@@ -1272,6 +1272,14 @@ div.mxRubberband {
   overflow: auto;
 }
 
+/* The Links tab: the selected element's links stand out from the rest. */
+.entity-link-group-selected {
+  border: 1px solid var(--bs-primary-border-subtle);
+  border-radius: var(--bs-border-radius);
+  background: var(--bs-primary-bg-subtle);
+  padding: 0.5rem;
+}
+
 .comment-body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

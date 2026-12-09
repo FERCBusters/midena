@@ -213,10 +213,10 @@
     // belong to the whole diagram.
     $("#entityLinkCard")?.classList.toggle("d-none", isCanvas());
     $("#entityLinkCardTitle").textContent = isFlowchart()
-      ? "Selected flowchart item links"
+      ? "Flowchart item links"
       : isSequence()
-        ? "Selected sequence item links"
-        : "Selected BPMN element links";
+        ? "Sequence item links"
+        : "BPMN element links";
     $("#commentHelp").textContent = isCanvas()
       ? "Comments on a canvas belong to the whole diagram."
       : isFlowchart()
@@ -997,6 +997,8 @@
       () => modeler,
       (value) => (modeler = value),
     ),
+    // The saved version's source, as drafts are compared with it.
+    savedSource: { get: () => savedSource, enumerable: true },
     renderedDiagramTargets: accessor(
       () => renderedDiagramTargets,
       (value) => (renderedDiagramTargets = value),

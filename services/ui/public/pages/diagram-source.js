@@ -58,6 +58,8 @@
     } = page;
     const MERMAID_SOURCE = window.MIDENA_MERMAID_SOURCE;
     const EDITOR = window.MIDENA_SOURCE_EDITOR;
+    // A drawn node group's flowchart node (rendered-diagram-interactions.js).
+    const { flowchartNodeId } = window.MIDENA_RENDERED;
 
     // The page's parts for each type, by id.
     const PART = {
@@ -409,12 +411,6 @@
           hit.getAttribute("data-midena-rendered-target"),
         )?.node || null
       );
-    }
-
-    function flowchartNodeId(domId) {
-      const id = String(domId || "");
-      const at = id.lastIndexOf("flowchart-");
-      return at < 0 ? null : id.slice(at + 10).replace(/-\d+$/, "");
     }
 
     // The flowchart the editor holds, read once for each text
