@@ -131,7 +131,7 @@ The embed page is the only page another site may frame (`frame-ancestors *`); it
 
 Accounts follow MOSP's model: an account is an administrator, an ordinary account, or takes its role from its groups (`inherit`); a group is an administrator group, an ordinary group, or carries no role. What an ordinary account may do comes from the permissions granted to it directly and through its groups: `diagram.read_private`, `diagram.write`, `diagram.comment`, `diagram.export`, `diagram.ai`, `folder.manage`, `template.manage` and `audittrail.read`. Administrators hold every permission. A change that would leave no active administrator, counting those who are administrators through a group, is refused under a lock that serialises such changes.
 
-Feature switches (`core/features.py`: `public_diagrams`, `ai_generation`, `google_drive_export`) are managed on the Administration page within the ceiling the deployment's `MIDENA_FEATURE_*` settings set; a disabled feature's routes answer 404. Each save is checked against the stored configuration version under a row lock and kept as a revision naming who saved it.
+Feature switches (`public_diagrams`, `ai_generation`, `google_drive_export`, declared in `security/feature_policy.py` and kept by MOSP's `mosp.services.features`) are managed on the Administration page within the ceiling the deployment's `MIDENA_FEATURE_*` settings set. Each save names the configuration version it was made from and is kept as a revision. A disabled feature's routes (`security/feature_policy.py` `ROUTES`) answer 404, administrators and anonymous visitors included. Each save is checked against the stored configuration version under a row lock and kept as a revision naming who saved it.
 
 ## Integrations
 

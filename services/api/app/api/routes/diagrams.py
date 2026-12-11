@@ -26,6 +26,7 @@ from mosp.security.rate_limit import sliding_window_allow
 from mosp.security.roles import ROLE_ADMIN, attach_effective_role
 from mosp.security.svg import SvgError, sanitise_svg
 from mosp.security.xml import parse_untrusted_xml
+from mosp.services.features import enabled as feature_enabled
 from mosp.services.hierarchy import (
     lock_hierarchy,
     refuse_sibling_name,
@@ -63,7 +64,6 @@ from app.core.diagram_types import (
     AI_TYPE_ERROR,
     normalise_diagram_type,
 )
-from app.core.features import is_enabled, require_feature
 from app.db.models import (
     Diagram,
     DiagramComment,
@@ -376,7 +376,9 @@ def _diagram_visibility(row: Diagram) -> str:
 def _is_public_diagram(db: Session, row: Diagram) -> bool:
     """Public in effect: marked public while the installation offers public
     diagrams. Turning the feature off withdraws every public link at once."""
-    return _diagram_visibility(row) == "public" and is_enabled("public_diagrams", db)
+    return _diagram_visibility(row) == "public" and feature_enabled(
+        "public_diagrams", db
+    )
 
 
 def _validate_text_source(text: str | None, label: str) -> str:
@@ -785,7 +787,7 @@ def _get_public_diagram(db: Session, diagram_uuid: str, public_token: str) -> Di
     wrong or whether the diagram exists."""
     val = _parse_diagram_uuid(diagram_uuid)
     token = public_token.strip()
-    if not token or len(token) > 96 or not is_enabled("public_diagrams", db):
+    if not token or len(token) > 96 or not feature_enabled("public_diagrams", db):
         raise HTTPException(status_code=404, detail="Diagram not found")
     diagram = (
         db.query(Diagram)
@@ -1541,7 +1543,7 @@ def get_diagram_ai_status(
     user: User = Depends(require_authenticated), db: Session = Depends(get_db)
 ):
     status = diagram_ai_status()
-    if not is_enabled("ai_generation", db):
+    if not feature_enabled("ai_generation", db):
         status = {**status, "enabled": False, "model": None}
     # The UI offers AI only to accounts that may use it; the generate routes
     # check again.
@@ -1729,9 +1731,7 @@ def _generate_ai_diagram_code(
     return {"diagram_type": diagram_type, "code": code, "status": diagram_ai_status()}
 
 
-@router.post(
-    "/v1/diagram-ai/generate", dependencies=[Depends(require_feature("ai_generation"))]
-)
+@router.post("/v1/diagram-ai/generate")
 def generate_new_diagram_ai_code(
     payload: DiagramAIGeneratePayload,
     user: User = Depends(require_authenticated),
@@ -1740,10 +1740,7 @@ def generate_new_diagram_ai_code(
     return _generate_ai_diagram_code(payload, user, db)
 
 
-@router.post(
-    "/v1/diagrams/{diagram_ref}/ai/generate",
-    dependencies=[Depends(require_feature("ai_generation"))],
-)
+@router.post("/v1/diagrams/{diagram_ref}/ai/generate")
 def generate_existing_diagram_ai_code(
     diagram_ref: str,
     payload: DiagramAIGeneratePayload,
@@ -2803,10 +2800,7 @@ def delete_diagram_share(
     return {"ok": True}
 
 
-@router.post(
-    "/v1/diagrams/{diagram_ref}/export/google-drive",
-    dependencies=[Depends(require_feature("google_drive_export"))],
-)
+@router.post("/v1/diagrams/{diagram_ref}/export/google-drive")
 def export_google_drive(
     diagram_ref: str,
     payload: GoogleDriveExportPayload,
@@ -2901,10 +2895,7 @@ def diagram_changelog(
     )
 
 
-@router.get(
-    "/v1/public/diagrams/{diagram_uuid}/{public_token}",
-    dependencies=[Depends(require_feature("public_diagrams"))],
-)
+@router.get("/v1/public/diagrams/{diagram_uuid}/{public_token}")
 def public_diagram_json(
     diagram_uuid: str, public_token: str, db: Session = Depends(get_db)
 ):
@@ -2913,10 +2904,7 @@ def public_diagram_json(
     )
 
 
-@router.get(
-    "/v1/public/diagrams/{diagram_uuid}/{public_token}/source",
-    dependencies=[Depends(require_feature("public_diagrams"))],
-)
+@router.get("/v1/public/diagrams/{diagram_uuid}/{public_token}/source")
 def public_diagram_source(
     diagram_uuid: str, public_token: str, db: Session = Depends(get_db)
 ):
@@ -2924,10 +2912,7 @@ def public_diagram_source(
     return _source_download(diagram, _current_version(db, diagram))
 
 
-@router.get(
-    "/v1/public/diagrams/{diagram_uuid}/{public_token}/svg",
-    dependencies=[Depends(require_feature("public_diagrams"))],
-)
+@router.get("/v1/public/diagrams/{diagram_uuid}/{public_token}/svg")
 def public_diagram_svg(
     diagram_uuid: str, public_token: str, db: Session = Depends(get_db)
 ):

@@ -8,6 +8,7 @@ import {
   mountFolderTree,
   FOLDER_ALL,
   FOLDER_UNFILED,
+  mountFeatureSettings,
 } from "/vendor/mosp-design-system/app.js";
 
 // Mount the unified navbar for legacy (non-module) pages.
@@ -29,6 +30,8 @@ window.mospUi.THEMES = THEMES;
 window.mospUi.mountFolderTree = mountFolderTree;
 window.mospUi.FOLDER_ALL = FOLDER_ALL;
 window.mospUi.FOLDER_UNFILED = FOLDER_UNFILED;
+// The Administration page's feature switches, shared with KEEN and OSPMAE.
+window.mospUi.mountFeatureSettings = mountFeatureSettings;
 // The navbar keeps the signed-in user for a minute per tab; a page that
 // changes what the navbar shows (such as the Features tab) clears it.
 window.mospUi.clearCachedMe = clearCachedMe;

@@ -102,12 +102,15 @@ def test_creating_users_validates_role_and_username(client):
     assert r.status_code in (400, 422)
 
 
-def test_features_endpoint_requires_authentication(client):
-    r = client.get("/v1/system/features")
-    assert r.status_code == 401
+def test_features_arrive_with_the_signed_in_account(client):
+    assert client.get("/v1/me").status_code == 401
     c, _a = auth_client("FeatU")
-    body = c.get("/v1/system/features").json()
-    assert set(body) == {"public_diagrams", "ai_generation", "google_drive_export"}
+    body = c.get("/v1/me").json()["features"]
+    assert set(body) == {
+        "public_diagrams",
+        "ai_generation",
+        "google_drive_export",
+    }
 
 
 # ---------------------------------------------------------------------------

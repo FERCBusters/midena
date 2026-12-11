@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import Annotated, Any
+from typing import Annotated
 
-from fastapi import Body, Depends, HTTPException, Query, Request
+from fastapi import Depends, HTTPException, Query, Request
 from mosp.api.routing import Router
 from mosp.core.datetime_utils import iso_or_none
 from mosp.core.email_address import single_mailbox
@@ -595,26 +595,6 @@ def admin_entity_changelog(
         limit=limit,
         offset=offset,
     )
-
-
-@router.get("/v1/admin/features")
-def admin_features(_: User = Depends(require_admin), db: Session = Depends(get_db)):
-    """Installation feature switches with their stored and deployment settings."""
-    from app.core import features
-
-    return features.state(db).admin()
-
-
-@router.put("/v1/admin/features")
-def update_admin_features(
-    payload: dict[str, Any] = Body(...),
-    user: User = Depends(require_admin),
-    db: Session = Depends(get_db),
-):
-    """Save feature switches against the configuration version they started from."""
-    from app.core import features
-
-    return features.update(db, user, payload.get("version"), payload.get("changes"))
 
 
 @router.get("/v1/admin/notifications")

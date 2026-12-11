@@ -10,13 +10,10 @@
     userPreferencesPromise: null,
     authInitPromise: null,
     features: {},
-    featuresPromise: null,
   };
 
   // Feature switches. No MIDENA page belongs to a feature; controls that do
   // carry data-feature="<key>" and are hidden while it is off.
-  const FEATURE_PAGES = {};
-
   function featureOn(name) {
     // Unimplemented key / unknown state counts as enabled so core paths
     // never break on a missing switch; known keys honour the server value.
@@ -24,21 +21,6 @@
   }
 
   function applyFeatureVisibility() {
-    for (const [feature, pages] of Object.entries(FEATURE_PAGES)) {
-      const on = featureOn(feature);
-      for (const href of pages) {
-        // The navbar adds the selected framework to its links' addresses.
-        document
-          .querySelectorAll(
-            `a[href="${href}"], a[href^="${href}?"], a[href^="${href}#"]`,
-          )
-          .forEach((el) => {
-            el.style.display = on
-              ? el.dataset.featureBaseDisplay || ""
-              : "none";
-          });
-      }
-    }
     // Any element marked data-feature="<key>" belongs to the named feature.
     document.querySelectorAll("[data-feature]").forEach((el) => {
       if (!featureOn(el.dataset.feature)) el.hidden = true;
@@ -744,22 +726,12 @@
         state.me = me;
         state.csrfToken = me.csrf_token || csrfCookie();
 
-        // Load installation feature switches once; optional pages gate
-        // themselves on them.
-        if (!state.featuresPromise) {
-          state.featuresPromise = apiRequest("/api/v1/system/features", {
-            allowErrorStatuses: [404, 401, 403],
-          })
-            .then((f) => {
-              state.features = f && typeof f === "object" ? f : {};
-            })
-            .catch(() => {
-              // Fail open for authentication/feature unavailability only if
-              // the endpoint is entirely absent; treat anything else as on.
-              state.features = {};
-            });
-        }
-        await state.featuresPromise;
+        // The installation's feature switches arrive with the account: what
+        // applies of each. Optional controls gate themselves on them; an
+        // account without them leaves every area on, and the API refuses
+        // what is off.
+        state.features =
+          me.features && typeof me.features === "object" ? me.features : {};
 
         await loadUserPreferences();
         updateWhoAmI();

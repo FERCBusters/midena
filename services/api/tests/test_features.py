@@ -1,17 +1,27 @@
-"""Feature switches gate every surface (routes, tasks, seeding)."""
+"""Feature switches gate every surface (routes, tasks, seeding).
+
+MIDENA declares its features to mosp (app.security.feature_policy), which
+keeps their state and settings (mosp.services.features) and serves
+/v1/admin/features; these tests hold MIDENA's routes and pages to them.
+"""
 
 from __future__ import annotations
 
 import pytest
 from app.core.config import settings
-from app.core.features import FEATURE_KEYS, is_enabled, public_dict
+from app.security.feature_policy import FEATURES, ROUTES
+from mosp.services.features import enabled as is_enabled
+from mosp.services.features import state
 
 from tests.conftest import auth_client
 
+FEATURE_KEYS = tuple(feature.key for feature in FEATURES.features)
+DISABLED = {"detail": "This feature is disabled by an administrator."}
+
 
 @pytest.mark.parametrize("key", FEATURE_KEYS)
-def test_public_dict_and_is_enabled(key):
-    assert public_dict()[key] is True
+def test_every_feature_starts_on_and_the_deployment_can_turn_it_off(key, db):
+    assert state(db).public()["enabled"][key] is True
     assert is_enabled(key) is True
     saved = getattr(settings, f"feature_{key}")
     try:
@@ -45,7 +55,8 @@ def test_public_diagrams_off_withdraws_every_public_link(client):
     assert anonymous.get(base).status_code == 200
     assert _admin_put(c, 0, {"public_diagrams": False}).status_code == 200
     for path in (base, f"{base}/source", f"{base}/svg"):
-        assert anonymous.get(path).status_code == 404
+        response = anonymous.get(path)
+        assert (response.status_code, response.json()) == (404, DISABLED)
     # The owner no longer sees a public link either.
     detail = c.get(f"/v1/diagrams/{diagram['uuid']}").json()
     assert detail["public_token"] is None
@@ -56,10 +67,8 @@ def test_ai_generation_off_404s_its_routes(client):
     c, _ = auth_client("FeatAI", role="admin")
     assert _admin_put(c, 0, {"ai_generation": False}).status_code == 200
     body = {"diagram_type": "flowchart", "prompt": "two boxes"}
-    assert (
-        c.post("/v1/diagram-ai/generate", json=body, headers=_csrf(c)).status_code
-        == 404
-    )
+    response = c.post("/v1/diagram-ai/generate", json=body, headers=_csrf(c))
+    assert (response.status_code, response.json()) == (404, DISABLED)
     assert c.get("/v1/diagram-ai/status").json()["enabled"] is False
 
 
@@ -74,7 +83,23 @@ def test_google_drive_off_404s_its_route(client):
         json={"format": "source"},
         headers=_csrf(c),
     )
-    assert response.status_code == 404
+    assert (response.status_code, response.json()) == (404, DISABLED)
+
+
+def test_each_gated_route_is_one_midena_serves():
+    from app.main import app
+
+    served = set()
+
+    def walk(routes):
+        for route in routes:
+            if hasattr(route, "original_router"):
+                walk(route.original_router.routes)
+            elif hasattr(route, "path"):
+                served.add(route.path)
+
+    walk(app.routes)
+    assert set(ROUTES) <= served
 
 
 def _toggle_off(key: str):
@@ -105,6 +130,9 @@ def test_administrators_read_every_switch(client):
     assert [item["key"] for item in body["items"]] == list(FEATURE_KEYS)
     assert body["enabled"] == {key: True for key in FEATURE_KEYS}
     assert body["configured"] == body["enabled"] == body["deployment"]
+    assert [item["setting"] for item in body["items"]] == [
+        f"MIDENA_FEATURE_{key.upper()}" for key in FEATURE_KEYS
+    ]
 
 
 @pytest.mark.parametrize("role", ["viewer", "architect"])
@@ -125,7 +153,7 @@ def test_an_administrator_switches_a_feature_off_and_on(client, db):
     assert response.json()["enabled"]["ai_generation"] is False
     # Every process sees the change straight away: routes, the UI's switches
     # and checks made outside any request.
-    assert c.get("/v1/system/features").json()["ai_generation"] is False
+    assert c.get("/v1/me").json()["features"]["ai_generation"] is False
     assert is_enabled("ai_generation") is False
     assert c.get("/v1/diagrams").status_code == 200
 
@@ -150,7 +178,7 @@ def test_a_stale_save_is_refused(client):
     stale = _admin_put(c, 0, {"public_diagrams": False})
     assert stale.status_code == 409
     assert stale.json() == {
-        "detail": "Features changed in another session. Reload before saving."
+        "detail": "This feature configuration changed. Reload before saving."
     }
     assert is_enabled("public_diagrams") is True
 
@@ -203,7 +231,7 @@ def test_a_change_saved_elsewhere_is_seen_without_a_restart(client, db):
     )
     db.commit()
     assert is_enabled("public_diagrams") is False
-    assert public_dict()["public_diagrams"] is False
+    assert state(db).public()["enabled"]["public_diagrams"] is False
 
 
 def test_unknown_feature_names_are_programming_errors():

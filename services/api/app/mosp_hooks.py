@@ -26,6 +26,12 @@ def route_policy():
     return MIDENA_POLICY
 
 
+def features():
+    from app.security.feature_policy import FEATURES
+
+    return FEATURES
+
+
 def audit_path(path: str) -> str:
     from app.security import route_policy
 
