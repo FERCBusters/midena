@@ -96,7 +96,18 @@ function fixture(w) {
           (!folder || d.folder_id === folder) &&
           (!q || d.name.toLowerCase().includes(q)),
       );
-      return [200, { total: items.length, limit: 50, offset: 0, items }];
+      // Pages as the API does, by the limit and offset asked for.
+      const limit = Number(query.get("limit") || 50);
+      const offset = Number(query.get("offset") || 0);
+      return [
+        200,
+        {
+          total: items.length,
+          limit,
+          offset,
+          items: items.slice(offset, offset + limit),
+        },
+      ];
     }
     if (path === "/api/v1/diagrams" && method === "POST") {
       w.created.push(body);
@@ -400,6 +411,43 @@ test("the Ask AI tab is offered to accounts that may use AI", async (t) => {
   assert.equal(page.$("newDiagramAiBody").hidden, false);
   assert.equal(page.$("newDiagramSendAiPromptBtn").disabled, false);
   assert.match(page.$("newDiagramAiChatMessages").textContent, /flowchart/);
+});
+
+// -- Paging --------------------------------------------------------------------
+
+test("the diagrams page from above the list or below it, to either end", async (t) => {
+  const many = Array.from({ length: 120 }, (_, i) =>
+    diagram(
+      `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      `Diagram ${String(i).padStart(3, "0")}`,
+    ),
+  );
+  const p = await listPage(t, { diagrams: many });
+  const button = (host, name) =>
+    p.$(host).querySelector(`[data-pager="${name}"]`);
+  const offsets = () =>
+    p
+      .asked()
+      .filter((r) => r.startsWith("GET /api/v1/diagrams?"))
+      .map((r) => new URLSearchParams(r.split("?")[1]).get("offset"));
+  assert.equal(p.$("pagerInfo").textContent, "1-50 of 120");
+  assert.equal(p.$("diagramPagerTop").hidden, false);
+  assert.equal(button("diagramPagerTop", "prev").disabled, true);
+  await p.click(button("diagramPagerBottom", "last"));
+  assert.equal(p.$("pagerInfo").textContent, "101-120 of 120");
+  assert.equal(p.doc.querySelectorAll("#diagramRows tr").length, 20);
+  assert.equal(button("diagramPagerTop", "next").disabled, true);
+  await p.click(button("diagramPagerTop", "prev"));
+  assert.equal(p.$("pagerInfo").textContent, "51-100 of 120");
+  await p.click(button("diagramPagerBottom", "first"));
+  assert.equal(p.$("pagerInfo").textContent, "1-50 of 120");
+  assert.deepEqual(offsets().slice(-3), ["100", "50", "0"]);
+});
+
+test("a short list of diagrams needs no pager", async (t) => {
+  const p = await listPage(t);
+  assert.equal(p.$("diagramPagerTop").hidden, true);
+  assert.equal(p.$("diagramPagerBottom").hidden, true);
 });
 
 // -- Empty states -------------------------------------------------------------

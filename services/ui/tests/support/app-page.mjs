@@ -3,6 +3,7 @@
 // for is supplied (SVG text measurement, element sizes, canvas, image
 // decoding) or recorded (downloads, the Bootstrap widgets, the PDF library).
 import { installFolderTree } from "./folder-tree.mjs";
+import { installPager } from "./pager.mjs";
 import { loadPage } from "./load-page.mjs";
 
 export const D3 = new URL("../node_modules/d3/dist/d3.min.js", import.meta.url);
@@ -305,6 +306,7 @@ export async function appPage(t, htmlName, scripts, options = {}) {
       installLayout(window, options.size);
       installBrowser(window, record, options);
       installFolderTree(window);
+      installPager(window);
       window.confirm = (message) => {
         record.confirms = [...(record.confirms || []), message];
         // A function answers each question in turn; otherwise every

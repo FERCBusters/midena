@@ -21,7 +21,8 @@
   } = window.MIDENA;
   // The design system's folder tree (mosp-shell.js runs first: this script
   // is deferred after it).
-  const { mountFolderTree, FOLDER_ALL, FOLDER_UNFILED } = window.mospUi;
+  const { mountFolderTree, FOLDER_ALL, FOLDER_UNFILED, createPager } =
+    window.mospUi;
   const me = await requireAuth();
   const permissions = new Set(me?.permissions || []);
   // Who may arrange folders; the server decides, this only chooses what is offered.
@@ -43,6 +44,16 @@
     // The diagrams the list shows now.
     items: [],
   };
+  // First, Previous, Next and Last above the diagrams and below them.
+  const pager = createPager({
+    top: $("diagramPagerTop"),
+    bottom: $("diagramPagerBottom"),
+    label: "Diagram pages",
+    onPage: (offset) => {
+      state.offset = offset;
+      loadDiagrams().catch((err) => toast(err.message, "error"));
+    },
+  });
   const newDiagramAi = { type: null, messages: [], lastCode: "", status: null };
   // The templates offered for each diagram type, as the API lists them.
   const templatesByType = new Map();
@@ -1008,8 +1019,7 @@
     $("pagerInfo").textContent = total
       ? `${data.offset + 1}-${Math.min(data.offset + data.limit, total)} of ${total}`
       : "0 of 0";
-    $("prevPage").disabled = state.offset <= 0;
-    $("nextPage").disabled = state.offset + state.limit >= total;
+    pager.update({ total, offset: state.offset, limit: state.limit });
   }
 
   async function cloneDiagram(ref) {
@@ -1508,14 +1518,6 @@
     $(id).addEventListener("change", reload);
   for (const button of document.querySelectorAll("[data-list-view]"))
     button.addEventListener("click", () => setLayout(button.dataset.listView));
-  $("prevPage").addEventListener("click", () => {
-    state.offset = Math.max(0, state.offset - state.limit);
-    loadDiagrams().catch((err) => toast(err.message, "error"));
-  });
-  $("nextPage").addEventListener("click", () => {
-    state.offset += state.limit;
-    loadDiagrams().catch((err) => toast(err.message, "error"));
-  });
   $("newDiagramBtn").addEventListener("click", openNewDiagram);
 
   // The list's own controls, wherever a row, card or empty state puts them.
