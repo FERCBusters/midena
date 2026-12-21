@@ -665,10 +665,8 @@
     await loadSourceIntoEditor(type, source, { undoable: true });
     const placed = await editorSource();
     markEditorChanged();
-    // One Undo at a time: an earlier replacement's goes.
-    document
-      .querySelectorAll("#toastContainer [data-toast-action]")
-      .forEach((button) => button.closest(".toast")?.remove());
+    // One Undo at a time: the design system shows one message at a time, so
+    // an earlier replacement's goes.
     toast(done, "info", {
       delay: 12000,
       action: {

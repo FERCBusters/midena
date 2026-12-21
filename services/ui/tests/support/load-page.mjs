@@ -6,6 +6,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import { readFile } from "node:fs/promises";
+import { installFeedback } from "./feedback.mjs";
 
 const publicRoot = new URL("../../public/", import.meta.url);
 // The CSS parser jsdom itself uses for a page's style sheets.
@@ -111,7 +112,9 @@ export async function loadPage(
     };
   }
   if (withApp) {
-    // The real app.js.
+    // The real app.js, after the design system's feedback, which the page
+    // shell (mosp-shell.js) hands it.
+    installFeedback(window);
     await run("app.js");
   } else {
     window.MIDENA = {

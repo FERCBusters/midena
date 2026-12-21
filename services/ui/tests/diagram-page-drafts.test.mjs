@@ -14,6 +14,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { account, appPage } from "./support/app-page.mjs";
 import { pageScripts } from "./support/load-page.mjs";
+import { announced, dockAction, dockMessage } from "./support/feedback.mjs";
 
 const ID = "aaaaaaaa-0000-4000-8000-000000000001";
 const SAVED = 'flowchart LR\n    A["Start"] --> B["End"]';
@@ -781,18 +782,18 @@ test("an import over unsaved work asks first, and Undo puts the work back", asyn
   assert.equal(p.$("flowchartSource").value, `${IMPORTED}\n    Y --> Z`);
   assert.equal(p.shown("importModal"), false);
   assert.equal(p.drafts().at(-1).source_text, `${IMPORTED}\n    Y --> Z`);
-  // One Undo is offered at a time: the latest replacement's.
-  const undos = p.doc.querySelectorAll(".toast [data-toast-action]");
-  assert.equal(undos.length, 1);
-  assert.equal(undos[0].textContent, "Undo");
-  assert.match(
-    undos[0].closest(".toast").querySelector(".toast-body").textContent,
-    /^Flowchart source imported\./,
-  );
-  await p.click(undos[0]);
+  // One Undo is offered at a time: the latest replacement's, in the one
+  // message the design system shows.
+  const undo = dockAction(p.doc);
+  assert.equal(undo.textContent, "Undo");
+  // The same words as the first import's: written after a moment, so they
+  // are announced again.
+  await announced();
+  assert.match(dockMessage(p.doc), /^Flowchart source imported\./);
+  await p.click(undo);
   assert.equal(p.$("flowchartSource").value, MINE);
   assert.equal(p.drafts().at(-1).source_text, MINE);
-  assert.equal(p.doc.querySelector("[data-toast-action]"), null);
+  assert.equal(dockAction(p.doc), null);
 });
 
 test("Undo after further edits asks before it drops them", async (t) => {
@@ -801,7 +802,7 @@ test("Undo after further edits asks before it drops them", async (t) => {
   await importText(p, IMPORTED);
   await p.click("confirmReplaceBtn");
   await p.edit(`${IMPORTED}\n    Y --> Later`);
-  await p.click(p.doc.querySelector(".toast [data-toast-action]"));
+  await p.click(dockAction(p.doc));
   assert.ok(p.shown("replaceModal"));
   assert.match(p.$("replaceModalText").textContent, /^Undoing the import /);
   await p.click("cancelReplaceBtn");
@@ -841,7 +842,7 @@ test("restoring an earlier version over unsaved work asks first, with Undo", asy
   assert.equal(saved.change_summary, "Restored version 2");
   assert.equal(p.state(), "Saved as version 4");
   // Undo puts the work back, as a draft over the new version.
-  await p.click(p.doc.querySelector(".toast [data-toast-action]"));
+  await p.click(dockAction(p.doc));
   assert.equal(p.$("flowchartSource").value, MINE);
   await p.wait();
   assert.equal(p.drafts().at(-1).source_text, MINE);
@@ -868,6 +869,6 @@ test("AI code over unsaved work asks first, with Undo", async (t) => {
   await p.click("confirmReplaceBtn");
   assert.equal(p.$("flowchartSource").value, generated);
   assert.ok(p.shown("aiModal"));
-  await p.click(p.doc.querySelector(".toast [data-toast-action]"));
+  await p.click(dockAction(p.doc));
   assert.equal(p.$("flowchartSource").value, MINE);
 });

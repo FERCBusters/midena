@@ -23,6 +23,7 @@ import {
   CODEMIRROR_PACKAGES,
   CODEMIRROR_VERSION,
 } from "../scripts/codemirror-bundle.mjs";
+import { dockAction } from "./support/feedback.mjs";
 
 const publicRoot = new URL("../public/", import.meta.url);
 const uiRoot = new URL("../", import.meta.url);
@@ -156,7 +157,7 @@ test("the editor is CodeMirror, and the page reads and writes the source through
   p.CM.redo(p.view());
   assert.equal(p.text(), "flowchart TD\n  X --> Y");
   // The notice's Undo puts the earlier text back too.
-  await p.click(p.doc.querySelector(".toast [data-toast-action]"));
+  await p.click(dockAction(p.doc));
   await p.settle();
   assert.equal(p.text(), typed);
   assert.equal(p.errors.length, 0, p.errors.map(String).join("\n"));

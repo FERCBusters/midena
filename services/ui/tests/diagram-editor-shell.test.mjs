@@ -9,6 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { FEATURES, account, appPage } from "./support/app-page.mjs";
 import { pageScripts } from "./support/load-page.mjs";
+import { dockAction } from "./support/feedback.mjs";
 
 const ID = "aaaaaaaa-0000-4000-8000-0000000000e5";
 const TOKEN = "tok_abcdefghijklmnopqrstuvwxyz012345";
@@ -644,7 +645,7 @@ test("comments filter by state, and a deletion waits for its Undo", async (t) =>
   assert.deepEqual(shownComments(), [`Open one ${HOSTILE}`]);
   assert.equal(p.$("commentCount").textContent, "1");
   assert.deepEqual(del(), []);
-  const undo = p.doc.querySelector(".toast [data-toast-action]");
+  const undo = dockAction(p.doc);
   assert.equal(undo.textContent, "Undo");
   await p.click(undo);
   assert.deepEqual(shownComments(), [`Open one ${HOSTILE}`, "Second open"]);
@@ -859,7 +860,7 @@ test("restoring a version saves it as a new one, asking before it replaces work"
   assert.ok(p.$("versionView").classList.contains("d-none"));
   assert.equal(p.$("draftState").textContent, "Saved as version 4");
   // Undo brings the work the restore replaced back to the editor.
-  await p.click(p.doc.querySelector(".toast [data-toast-action]"));
+  await p.click(dockAction(p.doc));
   assert.equal(p.$("flowchartSource").value, MINE);
 });
 
